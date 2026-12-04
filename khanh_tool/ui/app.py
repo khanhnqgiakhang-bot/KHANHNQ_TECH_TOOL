@@ -639,46 +639,170 @@ class TechTool(
 
     # ── Shutdown ─────────────────────────────────────────────────
 
+    def _set_update_label(self, txt: str, fg: str = "") -> None:
+        """Cap nhat nhan update (an toan tu moi thread)."""
+        def _ui():
+            try:
+                self._update_lbl_var.set(txt)
+                if fg and hasattr(self, "_update_btn"):
+                    self._update_btn.configure(fg=fg)
+            except Exception:
+                pass
+        try:
+            import threading as _th
+            if _th.current_thread() is _th.main_thread():
+                _ui()
+            else:
+                self.root.after(0, _ui)
+        except Exception:
+            pass
+
+    def _update_label_for(self, info) -> tuple[str, str]:
+        """Tra ve (text, mau) cho nhan update."""
+        if "Chưa cấu hình GITHUB_REPO" in (info.notes or ""):
+            return "Update: chưa cấu hình repo", C.get("warning", "#d29922")
+        if info.has_update:
+            return f"⬆ Có bản mới: {info.latest} — bấm để cập nhật", C.get("success", "#3fb950")
+        return f"Đang mới nhất ({info.current})", C.get("text_dim", "#768390")
+
     def _check_update_bg(self) -> None:
         try:
             from khanh_tool.core.updater import check_for_update
             info = check_for_update(timeout=8)
             self._latest_update_info = info
-            if "Chưa cấu hình GITHUB_REPO" in (info.notes or ""):
-                txt, fg = "Update: chưa cấu hình repo", C.get("warning", "#d29922")
-            elif info.has_update:
-                txt, fg = f"Có bản mới: {info.latest}", C.get("success", "#3fb950")
-            else:
-                txt, fg = f"Đang mới nhất ({info.current})", C.get("text_dim", "#768390")
+            txt, fg = self._update_label_for(info)
         except Exception as e:
             self._latest_update_info = None
             txt, fg = "Update: lỗi kiểm tra", C.get("text_dim", "#768390")
             log_event(f"Update check failed: {e}", "WARNING")
-        def _ui():
+        self._set_update_label(txt, fg)
+
+    # ── Tu cap nhat: tai + cai khong can trinh duyet ─────────────
+    def _open_update_page(self) -> None:
+        """Nut tren header: kiem tra roi tai & cai ban moi."""
+        if self.tq.is_busy("update_check") or self.tq.is_busy("app_update"):
+            messagebox.showwarning("Cập nhật", "Đang kiểm tra/cập nhật, vui lòng chờ...")
+            return
+        info = getattr(self, "_latest_update_info", None)
+        if info is None:
+            self._refresh_update()
+            return
+        self._offer_update(info)
+
+    def _refresh_update(self) -> None:
+        from khanh_tool.core.updater import check_for_update
+        self._set_update_label("Đang kiểm tra bản mới...", C.get("text_dim", "#768390"))
+
+        def _done(res):
+            if not res.success:
+                self._set_update_label("Update: lỗi kiểm tra", C.get("text_dim", "#768390"))
+                messagebox.showerror("Cập nhật", f"Không kiểm tra được bản mới:\n{res.error}")
+                return
+            info = res.value
+            self._latest_update_info = info
+            txt, fg = self._update_label_for(info)
+            self._set_update_label(txt, fg)
+            self._offer_update(info)
+
+        self.tq.submit("update_check", lambda: check_for_update(timeout=8), on_done=_done)
+
+    def _offer_update(self, info) -> None:
+        from khanh_tool.core import updater
+
+        if "Chưa cấu hình GITHUB_REPO" in (info.notes or ""):
+            messagebox.showinfo("Cập nhật", info.notes)
+            return
+
+        if not info.has_update:
+            if messagebox.askyesno(
+                "Cập nhật",
+                f"Bạn đang dùng bản mới nhất ({info.current}).\n\nMở trang releases trên GitHub?",
+            ):
+                updater.open_release_page(info.url)
+            return
+
+        # Có bản mới
+        if not updater.is_frozen_app():
+            messagebox.showinfo(
+                "Cập nhật",
+                f"Có bản mới {info.latest}.\n\n"
+                "Bạn đang chạy từ mã nguồn nên tự cập nhật bằng lệnh:\n"
+                "    git pull\n\n"
+                "Sau đó chạy lại run.py. (Nút tự cập nhật chỉ dùng cho bản EXE.)",
+            )
+            return
+
+        if not info.asset_url:
+            if messagebox.askyesno(
+                "Cập nhật",
+                f"Có bản mới {info.latest} nhưng release không có file .zip để tự cài.\n\n"
+                "Mở trang tải trên GitHub?",
+            ):
+                updater.open_release_page(info.url)
+            return
+
+        msg = (
+            f"Đang dùng: {info.current}\n"
+            f"Bản mới: {info.latest}\n\n"
+            "Tải và cài đặt ngay?\n\n"
+            "• Tool sẽ tự đóng, thay file rồi mở lại\n"
+            "• Cấu hình và dữ liệu của bạn được giữ nguyên\n"
+            f"• Cần kết nối mạng (~12–30 MB)"
+        )
+        if messagebox.askyesno("Cập nhật", msg, icon="question"):
+            self._download_and_install(info)
+
+    def _download_and_install(self, info) -> None:
+        import tempfile
+        from khanh_tool.core import updater
+
+        base = Path(tempfile.gettempdir()) / "KhanhToolUpdate"
+        base.mkdir(parents=True, exist_ok=True)
+        zip_path = base / f"update-{info.latest or 'latest'}.zip"
+        payload = base / "payload"
+        state = {"pct": -10}
+
+        def _progress(done: int, total: int) -> None:
+            pct = int(done * 100 / total) if total else -1
+            if pct >= 0 and pct < 100 and pct - state["pct"] < 2:
+                return
+            state["pct"] = pct
+            txt = f"Đang tải {info.latest}... {pct}%" if pct >= 0 else "Đang tải bản mới..."
+            self._set_update_label(txt, C.get("accent2", "#388bfd"))
+
+        def _work():
+            updater.download_asset(info.asset_url, zip_path, on_progress=_progress)
+            payload_root = updater.extract_update(zip_path, payload)
+            script = updater.write_update_script(updater.install_dir(), payload_root)
+            return script
+
+        def _done(res):
+            if not res.success:
+                self._set_update_label("Cập nhật thất bại", C.get("danger", "#f85149"))
+                messagebox.showerror("Cập nhật", f"Không tải/cài được bản mới:\n{res.error}")
+                return
             try:
-                self._update_lbl_var.set(txt)
-                if hasattr(self, "_update_btn"):
-                    self._update_btn.configure(fg=fg)
+                zip_path.unlink(missing_ok=True)
             except Exception:
                 pass
-        try:
-            self.root.after(0, _ui)
-        except Exception:
-            pass
+            self._set_update_label(f"Đã tải {info.latest}", C.get("success", "#3fb950"))
+            if not messagebox.askyesno(
+                "Cập nhật",
+                f"Đã tải xong {info.latest}.\n\n"
+                "Tool sẽ đóng để thay file, rồi tự mở lại sau vài giây.\n"
+                "Tiếp tục?",
+            ):
+                return
+            try:
+                updater.launch_update(res.value)
+            except Exception as e:
+                messagebox.showerror("Cập nhật", f"Không chạy được bộ cài:\n{e}")
+                return
+            self._on_close()
 
-    def _open_update_page(self) -> None:
-        info = getattr(self, "_latest_update_info", None)
-        try:
-            from khanh_tool.core.updater import open_release_page, GITHUB_RELEASES_URL
-            url = getattr(info, "url", None) or GITHUB_RELEASES_URL
-            if info and getattr(info, "has_update", False):
-                msg = f"Đang dùng: {info.current}\nBản mới: {info.latest}\n\nMở trang tải bản mới?"
-            else:
-                msg = f"Phiên bản hiện tại: {APP_VERSION}\n\nMở trang releases GitHub?"
-            if messagebox.askyesno("Cập nhật", msg):
-                open_release_page(url)
-        except Exception as e:
-            messagebox.showerror("Cập nhật", f"Không mở được trang update:\n{e}")
+        if not self.tq.submit("app_update", _work, on_done=_done):
+            messagebox.showwarning("Cập nhật", "Đang có tiến trình khác, thử lại sau.")
+
 
     def _check_app_password(self) -> None:
         """Simple startup password lock. Hash stored in config; empty = disabled."""

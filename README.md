@@ -2,7 +2,7 @@
 
 Bộ công cụ hỗ trợ kỹ thuật viên Windows: sao lưu/khôi phục dữ liệu, tối ưu, sửa lỗi hệ thống, cài phần mềm hàng loạt và bàn giao máy — tất cả trong một ứng dụng desktop Tkinter, giao diện tối kiểu GitHub Dark.
 
-- **Phiên bản:** `v5.17.2-stable`
+- **Phiên bản:** `v5.17.3-stable`
 - **Nền tảng:** Windows 10 / 11 (64-bit), chạy với quyền Administrator
 - **Ngôn ngữ:** Python 3.9+ — chỉ dùng thư viện chuẩn, không cần `pip install` để chạy
 - **Giấy phép:** [MIT](LICENSE) — dùng lại, sửa đổi, phân phối tự do
@@ -79,13 +79,29 @@ python -m PyInstaller --workpath build_temp --distpath dist --noconfirm --clean 
 - **Phân phối cả thư mục** `dist\KHANHNQ_TECH_TOOL\`, không chỉ file `.exe`.
 - Khi thêm module Python mới, cập nhật `hiddenimports` trong `khanh_tool/build.spec`.
 
+## Tự cập nhật
+
+Ở góc trên bên trái cửa sổ có nút trạng thái phiên bản (ví dụ `Đang mới nhất (v5.17.3-stable)` hoặc `⬆ Có bản mới: v5.18.0`). Tool tự kiểm tra GitHub Releases lúc khởi động (8 giây timeout, chạy nền, không chặn UI).
+
+Bấm vào nút đó:
+
+1. **Có bản mới + chạy từ EXE** → hỏi xác nhận → tải zip bản mới (có thanh tiến trình %) → giải nén → tool tự đóng → PowerShell tách rời chờ file `.exe` hết bị khóa, ghi đè file trong thư mục cài đặt → tự mở lại.
+   Cấu hình (`%APPDATA%\KhanhTool\config.json`) và dữ liệu người dùng **không bị ảnh hưởng**.
+2. **Có bản mới + chạy từ mã nguồn** → thông báo dùng `git pull`.
+3. **Đang mới nhất** → hỏi có mở trang releases không.
+4. **Release không kèm `.zip`** → mở trang tải trên GitHub.
+
+Chi tiết kỹ thuật (dùng khi debug): log của bộ cài tại `%TEMP%\KhanhToolUpdate\update.log`; gói tải về nằm trong `%TEMP%\KhanhToolUpdate\`.
+
+Chỉ tải từ host thuộc GitHub (`github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`), giải nén có kiểm tra chống ghi đè ngoài thư mục đích, và bắt buộc gói phải chứa `KHANHNQ_TECH_TOOL.exe`.
+
 ## Release tự động
 
 Workflow `.github/workflows/release.yml` sẽ build trên `windows-latest` và tạo GitHub Release kèm file zip khi push tag:
 
 ```bat
-git tag v5.17.2
-git push origin v5.17.2
+git tag v5.17.3
+git push origin v5.17.3
 ```
 
 Cũng có thể chạy tay từ tab **Actions** (`workflow_dispatch`) để lấy artifact.

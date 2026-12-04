@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+import base64
 import json
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import urllib.request
 import webbrowser
 from dataclasses import dataclass
+from pathlib import Path
 
 from khanh_tool.core.constants import APP_VERSION, GITHUB_RELEASES_API, GITHUB_RELEASES_URL, GITHUB_REPO
 
@@ -39,14 +45,237 @@ def check_for_update(timeout: int = 8) -> UpdateInfo:
     html_url = str(data.get("html_url") or GITHUB_RELEASES_URL)
     notes = str(data.get("body") or "")
     asset_url = ""
+    zip_url = exe_url = ""
     for a in data.get("assets") or []:
         name = str(a.get("name") or "").lower()
-        if name.endswith(".zip") or name.endswith(".exe"):
-            asset_url = str(a.get("browser_download_url") or "")
-            break
+        url = str(a.get("browser_download_url") or "")
+        if not url:
+            continue
+        if name.endswith(".zip") and not zip_url:
+            zip_url = url
+        elif name.endswith(".exe") and not exe_url:
+            exe_url = url
+    # Uu tien zip (ban onedir) de tu cap nhat duoc ca thu muc _internal
+    asset_url = zip_url or exe_url
     has_update = _norm(latest) > _norm(current)
     return UpdateInfo(has_update, current, latest, html_url, notes, asset_url)
 
 
 def open_release_page(url: str | None = None) -> None:
     webbrowser.open(url or GITHUB_RELEASES_URL)
+
+
+# ── Tu dong cap nhat (self-update) ───────────────────────────────
+# Luong: download_asset() -> extract_update() -> write_update_script()
+#        -> launch_update() -> app goi _on_close() de thoat
+# Script chay tach roi (detached), cho file exe khong con bi khoa,
+# copy de file tu goi zip vao thu muc cai dat roi mo lai tool.
+
+UPDATE_EXE_NAME = "KHANHNQ_TECH_TOOL.exe"
+_MAX_DOWNLOAD_MB = 300
+
+# Chi cho phep tai tu ha tang GitHub - tranh bị dieu huong sang host la
+_ALLOWED_HOSTS = frozenset({
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "codeload.github.com",
+})
+
+
+class UpdateError(RuntimeError):
+    """Loi trong qua trinh tu cap nhat."""
+
+
+def is_frozen_app() -> bool:
+    """True neu dang chay tu EXE (PyInstaller), False neu chay tu source."""
+    return bool(getattr(sys, "frozen", False))
+
+
+def install_dir() -> Path:
+    """Thu muc chua EXE (ban dong goi) hoac thu muc goc repo (ban source)."""
+    if is_frozen_app():
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parents[2]
+
+
+def download_asset(
+    url: str,
+    dest: str | Path,
+    on_progress=None,
+    timeout: int = 30,
+) -> Path:
+    """
+    Tai asset release ve `dest`.
+
+    on_progress(done_bytes, total_bytes) duoc goi trong worker thread;
+    total_bytes = 0 neu server khong gui Content-Length.
+    """
+    from urllib.parse import urlparse
+
+    dest = Path(dest)
+    parsed = urlparse(url or "")
+    if parsed.scheme != "https":
+        raise UpdateError(f"Chi cho phep tai qua HTTPS: {url}")
+    if (parsed.hostname or "").lower() not in _ALLOWED_HOSTS:
+        raise UpdateError(f"Host tai khong hop le: {parsed.hostname}")
+
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "KHANHNQ-Tech-Tool-Updater",
+            "Accept": "application/octet-stream",
+        },
+    )
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    limit = _MAX_DOWNLOAD_MB * 1024 * 1024
+    done = 0
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp, open(dest, "wb") as f:
+            total = int(resp.headers.get("Content-Length") or 0)
+            while True:
+                chunk = resp.read(64 * 1024)
+                if not chunk:
+                    break
+                done += len(chunk)
+                if done > limit:
+                    raise UpdateError(f"File tai ve qua lon (> {_MAX_DOWNLOAD_MB} MB)")
+                f.write(chunk)
+                if on_progress:
+                    try:
+                        on_progress(done, total)
+                    except Exception:
+                        pass
+    except UpdateError:
+        dest.unlink(missing_ok=True)
+        raise
+    except Exception as e:
+        dest.unlink(missing_ok=True)
+        raise UpdateError(f"Tai that bai: {e}") from e
+
+    if not dest.is_file() or dest.stat().st_size == 0:
+        raise UpdateError("File tai ve rong hoac khong ton tai")
+    return dest
+
+
+def extract_update(zip_path: str | Path, workdir: str | Path) -> Path:
+    """Giai nen goi cap nhat, tra ve thu muc chua UPDATE_EXE_NAME."""
+    import zipfile
+
+    workdir = Path(workdir)
+    if workdir.exists():
+        shutil.rmtree(workdir, ignore_errors=True)
+    workdir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with zipfile.ZipFile(zip_path) as z:
+            base = workdir.resolve()
+            for member in z.infolist():
+                target = (base / member.filename).resolve()
+                if target != base and base not in target.parents:
+                    raise UpdateError(f"File zip chua duong dan khong an toan: {member.filename}")
+            z.extractall(base)
+    except UpdateError:
+        raise
+    except Exception as e:
+        raise UpdateError(f"Giai nen that bai: {e}") from e
+
+    return _find_payload_root(workdir)
+
+
+def _find_payload_root(base: Path) -> Path:
+    """Tim thu muc thuc su chua exe (zip co the boc them 1 lop thu muc)."""
+    if (base / UPDATE_EXE_NAME).is_file():
+        return base
+    matches = sorted(base.rglob(UPDATE_EXE_NAME))
+    if not matches:
+        raise UpdateError(f"Goi cap nhat thieu file {UPDATE_EXE_NAME}")
+    return matches[0].parent
+
+
+def _ps_quote(value: str) -> str:
+    """Chuoi literal PowerShell an toan cho moi ky tu Unicode."""
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def write_update_script(
+    target_dir: str | Path,
+    payload_dir: str | Path,
+) -> str:
+    """
+    Sinh script PowerShell (tra ve dang text) de thay file sau khi app thoat.
+
+    Tach roi hoan toan khoi app: cho exe het bi khoa -> copy de -> chay lai.
+    """
+    target_dir = Path(target_dir).resolve()
+    payload_dir = Path(payload_dir).resolve()
+    log_path = Path(tempfile.gettempdir()) / "KhanhToolUpdate" / "update.log"
+
+    return f"""$ErrorActionPreference = 'Stop'
+$exeName = {_ps_quote(UPDATE_EXE_NAME)}
+$dst = {_ps_quote(str(target_dir))}
+$src = {_ps_quote(str(payload_dir))}
+$log = {_ps_quote(str(log_path))}
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $log) | Out-Null
+function Write-Log([string]$m) {{
+    Add-Content -Path $log -Value ('[' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '] ' + $m) -Encoding UTF8
+}}
+$targetExe = Join-Path $dst $exeName
+try {{
+    Write-Log "Bat dau cap nhat: $src -> $dst"
+    if (-not (Test-Path $src)) {{ throw "Khong tim thay goi cap nhat: $src" }}
+    # Cho app dong han: mo doc quyen file exe, neu con bi khoa thi cho
+    for ($i = 0; $i -lt 120; $i++) {{
+        try {{
+            $fs = [System.IO.File]::Open($targetExe, 'Open', 'ReadWrite', 'None')
+            $fs.Close()
+            break
+        }} catch {{
+            Start-Sleep -Milliseconds 500
+        }}
+    }}
+    # Copy de file (giu nguyen file khac trong thu muc cai dat)
+    Copy-Item -Path (Join-Path $src '*') -Destination $dst -Recurse -Force
+    if (-not (Test-Path $targetExe)) {{ throw "Sau khi copy khong thay $targetExe" }}
+    Write-Log 'Copy thanh cong - khoi dong lai tool'
+    Start-Process -FilePath $targetExe
+    Start-Sleep -Milliseconds 1500
+    Remove-Item -Recurse -Force $src -ErrorAction SilentlyContinue
+    Write-Log 'Hoan tat cap nhat'
+}} catch {{
+    $msg = $_.Exception.Message
+    Write-Log ('LOI: ' + $msg)
+    Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
+    [System.Windows.Forms.MessageBox]::Show(
+        "Tu cap nhat that bai:`n`n$msg`n`nChi tiet: $log",
+        'KHANHNQ Update',
+        'OK',
+        'Warning'
+    ) | Out-Null
+}}
+"""
+
+
+def launch_update(script_text: str) -> None:
+    """
+    Chay script cap nhat trong tien trinh PowerShell tach roi
+    (song tiep sau khi app chinh thoat).
+    """
+    from khanh_tool.core.command_runner import _PsLocator
+
+    ps = _PsLocator.get() or "powershell.exe"
+    encoded = base64.b64encode(script_text.encode("utf-16-le")).decode("ascii")
+    flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen(
+        [
+            ps,
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy", "Bypass",
+            "-WindowStyle", "Hidden",
+            "-EncodedCommand", encoded,
+        ],
+        close_fds=True,
+        creationflags=flags,
+    )
+
