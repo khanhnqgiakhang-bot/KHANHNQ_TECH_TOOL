@@ -5,6 +5,7 @@ Bộ công cụ hỗ trợ kỹ thuật viên Windows: sao lưu/khôi phục d�
 - **Phiên bản:** `v5.17.2-stable`
 - **Nền tảng:** Windows 10 / 11 (64-bit), chạy với quyền Administrator
 - **Ngôn ngữ:** Python 3.9+ — chỉ dùng thư viện chuẩn, không cần `pip install` để chạy
+- **Giấy phép:** [MIT](LICENSE) — dùng lại, sửa đổi, phân phối tự do
 
 ---
 
@@ -150,4 +151,8 @@ Công cụ này chạy lệnh hệ thống với quyền Administrator (DISM, SF
 
 ## Giấy phép
 
-Chưa chọn giấy phép cho dự án này. Nếu cần dùng lại, vui lòng liên hệ tác giả.
+Phát hành theo giấy phép **MIT** — xem [LICENSE](LICENSE).
+
+Bạn được tự do sử dụng, sao chép, sửa đổi, gộp, xuất bản, phân phối, cấp phép lại và/hoặc bán phần mềm này, kể cả trong sản phẩm thương mại. Điều kiện duy nhất: giữ nguyên dòng bản quyền và giấy phép trong mọi bản sao hoặc phần quan trọng của phần mềm.
+
+Phần mềm được cung cấp **"nguyên trạng"**, không kèm bảo hành dưới bất kỳ hình thức nào. Tác giả không chịu trách nhiệm cho bất kỳ thiệt hại nào phát sinh từ việc sử dụng — hãy cân nhắc vì công cụ này chạy lệnh hệ thống với quyền Administrator trên máy người dùng.
