@@ -43,6 +43,7 @@ from khanh_tool.features.config_mixin import ConfigMixin
 from khanh_tool.features.network_mixin import NetworkMixin
 from khanh_tool.features.drivers   import DriversMixin
 from khanh_tool.features.wifi      import WifiMixin
+from khanh_tool.features.docx_convert import DocxConvertMixin
 
 from khanh_tool.ui.widgets_lib.factory import (
     make_section, make_row, make_label, make_entry,
@@ -54,7 +55,7 @@ class TechTool(
     BackupMixin, RestoreMixin, OptimizeMixin, RepairMixin,
     InstallMixin, SysInfoMixin, ChecklistMixin, HandoverMixin,
     OfficeMixin, BsodMixin, PrinterMixin, ConfigMixin,
-    NetworkMixin, DriversMixin, WifiMixin,
+    NetworkMixin, DriversMixin, WifiMixin, DocxConvertMixin,
 ):
     """
     Lop chinh - ket hop tat ca Mixin.
@@ -297,6 +298,16 @@ class TechTool(
         self._xl_calc_var        = tk.StringVar(value="Automatic")
         self._xl_path_var        = tk.StringVar()
         self._off_detect_var     = tk.StringVar(value="(chua quet)")
+
+        # Dọn macro Office (docm -> docx)
+        self._docx_src_var    = tk.StringVar()
+        self._docx_out_var    = tk.StringVar()
+        self._docx_deep_var   = tk.BooleanVar(value=False)
+        self._docx_force_var  = tk.BooleanVar(value=False)
+        self._docx_prog_var   = tk.IntVar(value=0)
+        self._docx_prog_lbl   = tk.StringVar(value="Sẵn sàng")
+        self._docx_files: list[str] = []
+        self._docx_cancel: threading.Event | None = None
 
         # Handover
         self._ho_customer_var   = tk.StringVar()

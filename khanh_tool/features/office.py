@@ -270,6 +270,9 @@ class OfficeMixin:
                   self._off_open_roaming)
         self._btn(r_gen2, "🛡 Kiểm tra macro security", self._off_check_macro_security)
 
+        # ── Dọn macro Office (docm/xlsm → docx/xlsx) ─────────────
+        self._docx_build_section(lf_util)
+
         # ── Log tiện ích (cam) ───────────────────────────────────
         self.log_off_util = self._log_widget(lf_util, color="#fdba74", height=10)
 

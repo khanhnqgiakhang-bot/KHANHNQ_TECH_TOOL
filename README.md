@@ -2,7 +2,7 @@
 
 Bộ công cụ hỗ trợ kỹ thuật viên Windows: sao lưu/khôi phục dữ liệu, tối ưu, sửa lỗi hệ thống, cài phần mềm hàng loạt và bàn giao máy — tất cả trong một ứng dụng desktop Tkinter, giao diện tối kiểu GitHub Dark.
 
-- **Phiên bản:** `v5.17.3-stable`
+- **Phiên bản:** `v5.17.4-stable`
 - **Nền tảng:** Windows 10 / 11 (64-bit), chạy với quyền Administrator
 - **Ngôn ngữ:** Python 3.9+ — chỉ dùng thư viện chuẩn, không cần `pip install` để chạy
 - **Giấy phép:** [MIT](LICENSE) — dùng lại, sửa đổi, phân phối tự do
@@ -35,7 +35,7 @@ Bộ công cụ hỗ trợ kỹ thuật viên Windows: sao lưu/khôi phục d�
 | Tab | Nội dung |
 |---|---|
 | **Phần mềm** | Danh mục phần mềm (winget/Ninite/tải trực tiếp), cài hàng loạt, cài thông minh, cập nhật tất cả, xem phần mềm đã cài |
-| **Office** | Thiết lập Word chuẩn Việt Nam, bảo mật & hiệu năng, sửa lỗi & bảo trì, quản lý Add-ins, tiện ích Outlook/Excel |
+| **Office** | Thiết lập Word chuẩn Việt Nam, bảo mật & hiệu năng, sửa lỗi & bảo trì, quản lý Add-ins, tiện ích Outlook/Excel; **dọn macro Office** (`.docm → .docx`, `.xlsm → .xlsx`) an toàn, không mở file bằng Word/Excel |
 
 ### KHÁC
 | Tab | Nội dung |
@@ -44,6 +44,20 @@ Bộ công cụ hỗ trợ kỹ thuật viên Windows: sao lưu/khôi phục d�
 | **Bàn giao** | Tạo phiếu bàn giao máy: thông tin khách hàng, kỹ thuật viên, tóm tắt phiên làm việc, nơi lưu báo cáo |
 
 ---
+
+### Dọn macro Office (tab Office)
+
+Mục **🧼 Dọn macro Office (.docm → .docx)** trong tab Office, dùng engine của tool *Conver docx*:
+
+| Việc | Chi tiết |
+|---|---|
+| Chuyển đổi | `.docm → .docx`, `.xlsm → .xlsx`; file `.docx/.xlsx` nghi nhiễm cũng được dọn lại (ghi ra `*_sach`) |
+| Mặc định | Bỏ VBA (`vbaProject.bin`), `vbaData.xml`, callback Ribbon (`customUI`), macro Excel 4.0/XLM |
+| **Dọn sâu** (checkbox) | Bỏ thêm OLE/ActiveX, DDE, external link, hyperlink, metadata, chữ ký số, comments, `customXml`… |
+| Đầu ra | Để trống **Đích** → ghi cạnh file gốc; chọn Đích → giữ nguyên cấu trúc thư mục |
+| An toàn | Chỉ đọc file như ZIP/OOXML, **không mở bằng Word/Excel/COM** nên macro không thể tự chạy; giới hạn giải nén 512 MB (chống ZIP bomb); từ chối ghi đè file gốc |
+
+Chọn **File** (nhiều file) hoặc **Thư mục** (quét hàng loạt), bật/tắt *Dọn sâu* và *Ghi đè*, rồi **▶ Dọn ngay**. Nút **⏹ Hủy** dừng sau file đang xử lý; file đã xong vẫn giữ nguyên.
 
 ## Chạy từ mã nguồn
 
