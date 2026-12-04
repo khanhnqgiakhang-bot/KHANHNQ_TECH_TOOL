@@ -265,7 +265,9 @@ def launch_update(script_text: str) -> None:
 
     ps = _PsLocator.get() or "powershell.exe"
     encoded = base64.b64encode(script_text.encode("utf-16-le")).decode("ascii")
-    flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    # CREATE_NO_WINDOW: an console nhung KHONG dung DETACHED_PROCESS
+    # (DETACHED_PROCESS lam powershell.exe thoat ngay ma khong chay script).
+    flags = 0x08000000 | 0x00000200  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
     subprocess.Popen(
         [
             ps,
