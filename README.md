@@ -1,0 +1,153 @@
+# KHANHNQ TECH TOOL
+
+Bộ công cụ hỗ trợ kỹ thuật viên Windows: sao lưu/khôi phục dữ liệu, tối ưu, sửa lỗi hệ thống, cài phần mềm hàng loạt và bàn giao máy — tất cả trong một ứng dụng desktop Tkinter, giao diện tối kiểu GitHub Dark.
+
+- **Phiên bản:** `v5.17.2-stable`
+- **Nền tảng:** Windows 10 / 11 (64-bit), chạy với quyền Administrator
+- **Ngôn ngữ:** Python 3.9+ — chỉ dùng thư viện chuẩn, không cần `pip install` để chạy
+
+---
+
+## Tính năng
+
+### DỮ LIỆU
+| Tab | Nội dung |
+|---|---|
+| **Sao lưu** | Chọn dữ liệu cần backup (Desktop, Documents, Downloads, Pictures, `VGCA_Signer`, profile Chrome/Edge/Cốc Cốc, Fonts), chọn nơi lưu; backup & khôi phục **Driver**; sao lưu **WiFi profile** kèm mật khẩu |
+| **Khôi phục** | Chọn thư mục backup → khôi phục về đích, có tùy chọn ghi đè/bỏ qua, xem trước nội dung |
+
+### CÔNG CỤ
+| Tab | Nội dung |
+|---|---|
+| **Cấu hình** | Bảo mật & tường lửa, quyền riêng tư (Privacy), Windows Update, danh tính máy; khóa mật khẩu mở tool, đổi mật khẩu Local User; thiết lập nhanh sau cài Windows, hiệu năng, thời gian ngủ/tắt màn hình, giao diện |
+| **Tối ưu** | ~36 hành động chia nhóm: Dọn dẹp, Hiệu năng, Privacy, Dịch vụ, Debloat, Sửa hệ thống, Mạng — mỗi hành động đều có **undo** |
+| **Sửa Windows** | Quy trình **"Tam Giác Vàng"**: `DISM /RestoreHealth` → `SFC /scannow` → `DISM /StartComponentCleanup`; sửa chữa **offline** bằng `install.wim/esd` (dùng cho WinPE); fix Windows Update (SoftwareDistribution/catroot2); dọn rác nhanh & sâu; reset Winsock/IP; công cụ mạng (ping, tracert, đổi DNS, chọn adapter) |
+| **BSOD** | Phân tích dump & Event Log, kiểm tra phần cứng, driver integrity, bảo vệ & khôi phục, Safe Mode & Boot, phân tích bằng AI (Google Gemini) |
+| **Máy in** | Tiện ích Print Spooler, quản lý driver máy in, cài nhanh driver phổ biến, mở công cụ Windows |
+
+### THÔNG TIN
+| Tab | Nội dung |
+|---|---|
+| **Hệ thống** | Thông tin phần cứng/HĐH, lưu key Windows/Office, xuất report, kiểm tra cập nhật từ GitHub Releases |
+
+### CÀI ĐẶT
+| Tab | Nội dung |
+|---|---|
+| **Phần mềm** | Danh mục phần mềm (winget/Ninite/tải trực tiếp), cài hàng loạt, cài thông minh, cập nhật tất cả, xem phần mềm đã cài |
+| **Office** | Thiết lập Word chuẩn Việt Nam, bảo mật & hiệu năng, sửa lỗi & bảo trì, quản lý Add-ins, tiện ích Outlook/Excel |
+
+### KHÁC
+| Tab | Nội dung |
+|---|---|
+| **Checklist** | Checklist quy trình cài máy: trước / trong / sau khi cài Windows |
+| **Bàn giao** | Tạo phiếu bàn giao máy: thông tin khách hàng, kỹ thuật viên, tóm tắt phiên làm việc, nơi lưu báo cáo |
+
+---
+
+## Chạy từ mã nguồn
+
+Từ **thư mục gốc** của repo:
+
+```bat
+python run.py
+```
+
+hoặc nhấp đúp `START.bat`.
+
+Cách khác (dùng entry point của package):
+
+```bat
+python -m khanh_tool.run
+```
+
+> Không chạy `run.py` khi đang đứng trong thư mục `khanh_tool/`.
+
+Ứng dụng sẽ yêu cầu quyền Administrator vì nhiều thao tác dùng đến DISM, SFC, registry và service.
+
+## Build file EXE
+
+Chạy `khanh_tool\BUILD.bat` (script tự `cd` vào đúng thư mục), hoặc thủ công:
+
+```bat
+cd khanh_tool
+python -m pip install pyinstaller
+python -m PyInstaller --workpath build_temp --distpath dist --noconfirm --clean build.spec
+```
+
+- Kết quả: `khanh_tool\dist\KHANHNQ_TECH_TOOL\KHANHNQ_TECH_TOOL.exe` (onedir, ẩn console, manifest UAC admin).
+- **Phân phối cả thư mục** `dist\KHANHNQ_TECH_TOOL\`, không chỉ file `.exe`.
+- Khi thêm module Python mới, cập nhật `hiddenimports` trong `khanh_tool/build.spec`.
+
+## Release tự động
+
+Workflow `.github/workflows/release.yml` sẽ build trên `windows-latest` và tạo GitHub Release kèm file zip khi push tag:
+
+```bat
+git tag v5.17.2
+git push origin v5.17.2
+```
+
+Cũng có thể chạy tay từ tab **Actions** (`workflow_dispatch`) để lấy artifact.
+
+---
+
+## Cấu trúc dự án
+
+```
+run.py                      # entrypoint gốc → khanh_tool.run.main()
+START.bat                   # chạy nhanh trên Windows
+khanh_tool/
+├── run.py                  # khởi tạo Tk + TechTool
+├── build.spec              # cấu hình PyInstaller (onedir, UAC admin)
+├── BUILD.bat               # script build EXE
+├── core/                   # hạ tầng dùng chung
+│   ├── command_runner.py   # biên subprocess (runner.cmd/ps/net, CREATE_NO_WINDOW)
+│   ├── config.py           # lưu cấu hình JSON nguyên tử
+│   ├── constants.py        # hằng số, màu, checklist, DNS preset
+│   ├── logger.py           # ghi log hệ thống
+│   ├── models.py           # OptAction/CmdAction/PsAction, session log
+│   ├── optimize_catalog.py # 36 hành động tối ưu + undo
+│   ├── system.py           # kiểm tra admin, WinPE, ổ hệ thống
+│   ├── task_queue.py       # hàng đợi tác vụ nền (chống spam click)
+│   └── updater.py          # kiểm tra bản mới qua GitHub Releases API
+├── services/               # wrapper nghiệp vụ: network / system / user
+├── features/               # các mixin ghép vào TechTool (mỗi tab một file)
+│   ├── backup.py, restore.py, optimize.py, repair.py, bsod.py
+│   ├── install.py, software_catalog.py, office.py, printer.py
+│   ├── sysinfo.py, checklist.py, handover.py, config.py
+│   └── network/ (dns, ping, scan, traceroute), windows/ (registry, service, startup)
+├── ui/
+│   ├── app.py              # lớp TechTool + sidebar + điều hướng
+│   ├── tabs/
+│   └── widgets_lib/        # factory widget, LogWidget thread-safe
+└── plugins/                # plugin tự phát hiện khi khởi động
+```
+
+### Viết plugin
+
+Tạo file `.py` trong `khanh_tool/plugins/` kế thừa `BaseFeature` — loader tự quét thư mục (bỏ qua file bắt đầu bằng `_` và `__init__.py`). Xem mẫu `example_ping_sweep.py`.
+
+---
+
+## Dữ liệu & log
+
+| Mục | Đường dẫn |
+|---|---|
+| Cấu hình | `%APPDATA%\KhanhTool\config.json` |
+| Log ứng dụng | `system_repair.log` (thư mục gốc dự án) |
+
+Cả hai đều nằm trong `.gitignore`.
+
+---
+
+## Lưu ý an toàn
+
+Công cụ này chạy lệnh hệ thống với quyền Administrator (DISM, SFC, registry, service, xóa file). Hãy:
+
+- Tạo **System Restore Point** trước khi dùng các tab Tối ưu / Sửa Windows / Cấu hình.
+- Sao lưu dữ liệu người dùng trước khi format hoặc cài lại Windows.
+- Đọc kỹ hộp thoại xác nhận trước khi chạy hành động không thể hoàn tác.
+
+## Giấy phép
+
+Chưa chọn giấy phép cho dự án này. Nếu cần dùng lại, vui lòng liên hệ tác giả.
