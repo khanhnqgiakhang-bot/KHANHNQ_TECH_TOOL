@@ -272,6 +272,7 @@ class OfficeMixin:
 
         # ── Dọn macro Office (docm/xlsm → docx/xlsx) ─────────────
         self._docx_build_section(lf_util)
+        self._docx_build_quarantine_section(lf_util)
 
         # ── Log tiện ích (cam) ───────────────────────────────────
         self.log_off_util = self._log_widget(lf_util, color="#fdba74", height=10)

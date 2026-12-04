@@ -1559,8 +1559,15 @@ def _sweep_journal_tmps(backup_root: Path, *, on_log=None) -> int:
     return removed
 
 
-def restore_from_journal(journal, *, on_log=None) -> dict:
-    """Khôi phục các bản gốc còn nằm trong backup theo nhật ký (crash/đóng GUI)."""
+def restore_from_journal(journal, *, on_log=None,
+                         include_completed: bool = False) -> dict:
+    """Khôi phục các bản gốc còn nằm trong backup theo nhật ký.
+
+    Mặc định chỉ khôi phục file bị gián đoạn (crash/đóng GUI) — file đã dọn
+    xong có dòng 'replace'/'done' thì bỏ qua. ``include_completed=True`` bỏ
+    qua bộ lọc đó để HOÀN TÁC cả những file đã dọn xong (dùng cho nút
+    "Gồm file đã dọn xong"); vẫn không bao giờ đè file đang có tại chỗ.
+    """
     path = _win_long(Path(journal))
     if not path.exists():
         raise ConversionError(f"Không tìm thấy nhật ký: {_display_path(path)}")
@@ -1593,7 +1600,7 @@ def restore_from_journal(journal, *, on_log=None) -> dict:
         key = str(row["src"]).casefold()
         if row.get("tmp"):
             _remove_tmp(row["tmp"], log)
-        if key in done or key in replaced:
+        if not include_completed and (key in done or key in replaced):
             continue
         src = Path(row["src"])
         backup = Path(row["backup"])

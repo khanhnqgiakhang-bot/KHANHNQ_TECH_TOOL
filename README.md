@@ -2,7 +2,7 @@
 
 Bộ công cụ hỗ trợ kỹ thuật viên Windows: sao lưu/khôi phục dữ liệu, tối ưu, sửa lỗi hệ thống, cài phần mềm hàng loạt và bàn giao máy — tất cả trong một ứng dụng desktop Tkinter, giao diện tối kiểu GitHub Dark.
 
-- **Phiên bản:** `v5.17.4-stable`
+- **Phiên bản:** `v5.17.5-stable`
 - **Nền tảng:** Windows 10 / 11 (64-bit), chạy với quyền Administrator
 - **Ngôn ngữ:** Python 3.9+ — chỉ dùng thư viện chuẩn, không cần `pip install` để chạy
 - **Giấy phép:** [MIT](LICENSE) — dùng lại, sửa đổi, phân phối tự do
@@ -58,6 +58,21 @@ Mục **🧼 Dọn macro Office (.docm → .docx)** trong tab Office, dùng engi
 | An toàn | Chỉ đọc file như ZIP/OOXML, **không mở bằng Word/Excel/COM** nên macro không thể tự chạy; giới hạn giải nén 512 MB (chống ZIP bomb); từ chối ghi đè file gốc |
 
 Chọn **File** (nhiều file) hoặc **Thư mục** (quét hàng loạt), bật/tắt *Dọn sâu* và *Ghi đè*, rồi **▶ Dọn ngay**. Nút **⏹ Hủy** dừng sau file đang xử lý; file đã xong vẫn giữ nguyên.
+
+### Cách ly & dọn tại chỗ (có hoàn tác)
+
+Mục **🗄 Cách ly & dọn tại chỗ** xử lý ngay trên thư mục gốc, có backup và nhật ký:
+
+| Việc | Chi tiết |
+|---|---|
+| Quy trình | COPY bản gốc vào **Backup** → dọn ra file tạm → `os.replace` → chỉ xóa bản gốc sau khi file sạch đã nằm đúng chỗ |
+| Kết quả | `.docm → .docx` (`.xlsm → .xlsx`) ngay tại vị trí cũ; file gốc giữ nguyên trong Backup theo cấu trúc ổ/đường dẫn |
+| **Chạy thử** (mặc định bật) | Chỉ lập kế hoạch và báo số file, **không đụng** file nào |
+| Nhật ký | `<Backup>\.journal\quarantine-<pid>-<thời gian>.jsonl`, ghi từng bước copy/replace/done |
+| Khôi phục | Chọn file `.jsonl` → trả bản gốc về chỗ cũ. File đang có tại chỗ **không bị đè** (không bao giờ mất dữ liệu) |
+| Hoàn tác toàn bộ | Bật **Gồm cả file đã dọn xong** để lấy lại cả những file đã chuyển thành công |
+
+Mất điện/đóng app giữa chừng: bản gốc vẫn nằm trong Backup, chạy lại **↩ Khôi phục từ nhật ký** là xong. File `.docx` sạch vẫn được giữ lại sau khi hoàn tác — xóa tay nếu không cần.
 
 ## Chạy từ mã nguồn
 
@@ -146,6 +161,8 @@ khanh_tool/
 │   ├── backup.py, restore.py, optimize.py, repair.py, bsod.py
 │   ├── install.py, software_catalog.py, office.py, printer.py
 │   ├── sysinfo.py, checklist.py, handover.py, config.py
+│   ├── docx_convert.py     # UI cách ly/dọn macro Office trong tab Office
+│   ├── docx/               # engine "Conver docx" (engine.py + deep_clean.py)
 │   └── network/ (dns, ping, scan, traceroute), windows/ (registry, service, startup)
 ├── ui/
 │   ├── app.py              # lớp TechTool + sidebar + điều hướng

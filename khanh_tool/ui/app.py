@@ -308,6 +308,14 @@ class TechTool(
         self._docx_prog_lbl   = tk.StringVar(value="Sẵn sàng")
         self._docx_files: list[str] = []
         self._docx_cancel: threading.Event | None = None
+        # Cách ly tại chỗ
+        self._docx_q_src_var  = tk.StringVar()
+        self._docx_q_bak_var  = tk.StringVar(
+            value=str(Path(os.environ.get("USERPROFILE", "C:\\")) / "KhanhToolQuarantine"))
+        self._docx_q_dry_var  = tk.BooleanVar(value=True)
+        self._docx_q_deep_var = tk.BooleanVar(value=False)
+        self._docx_q_undo_done_var = tk.BooleanVar(value=False)
+        self._docx_last_journal: str = ""
 
         # Handover
         self._ho_customer_var   = tk.StringVar()

@@ -20,6 +20,8 @@ from khanh_tool.features.docx.engine import (
     bulk_convert,
     convert_one,
     default_destination,
+    quarantine_convert,
+    restore_from_journal,
     scan_office_files,
     sniff_output_ext,
 )
@@ -30,6 +32,8 @@ __all__ = [
     "bulk_convert",
     "convert_one",
     "default_destination",
+    "quarantine_convert",
+    "restore_from_journal",
     "scan_office_files",
     "sniff_output_ext",
     "deep_clean",
