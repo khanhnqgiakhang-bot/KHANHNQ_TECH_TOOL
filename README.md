@@ -2,7 +2,7 @@
 
 Bộ công cụ hỗ trợ kỹ thuật viên Windows: sao lưu/khôi phục dữ liệu, tối ưu, sửa lỗi hệ thống, cài phần mềm hàng loạt và bàn giao máy — tất cả trong một ứng dụng desktop Tkinter, giao diện tối kiểu GitHub Dark.
 
-- **Phiên bản:** `v5.17.5-stable`
+- **Phiên bản:** `v5.17.6-stable`
 - **Nền tảng:** Windows 10 / 11 (64-bit), chạy với quyền Administrator
 - **Ngôn ngữ:** Python 3.9+ — chỉ dùng thư viện chuẩn, không cần `pip install` để chạy
 - **Giấy phép:** [MIT](LICENSE) — dùng lại, sửa đổi, phân phối tự do
@@ -68,6 +68,7 @@ Mục **🗄 Cách ly & dọn tại chỗ** xử lý ngay trên thư mục gốc
 | Quy trình | COPY bản gốc vào **Backup** → dọn ra file tạm → `os.replace` → chỉ xóa bản gốc sau khi file sạch đã nằm đúng chỗ |
 | Kết quả | `.docm → .docx` (`.xlsm → .xlsx`) ngay tại vị trí cũ; file gốc giữ nguyên trong Backup theo cấu trúc ổ/đường dẫn |
 | **Chạy thử** (mặc định bật) | Chỉ lập kế hoạch và báo số file, **không đụng** file nào |
+| **Ghi đè đích đã có** | Chỉ cần khi đích tồn tại nhưng không nằm trong lần quét; bản cũ luôn được giữ trong Backup (`*.replaced`) trước khi thay |
 | Nhật ký | `<Backup>\.journal\quarantine-<pid>-<thời gian>.jsonl`, ghi từng bước copy/replace/done |
 | Khôi phục | Chọn file `.jsonl` → trả bản gốc về chỗ cũ. File đang có tại chỗ **không bị đè** (không bao giờ mất dữ liệu) |
 | Hoàn tác toàn bộ | Bật **Gồm cả file đã dọn xong** để lấy lại cả những file đã chuyển thành công |

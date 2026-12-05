@@ -92,6 +92,7 @@ class DocxConvertMixin:
         for text, var in [
             ("Chạy thử (không đụng file)", self._docx_q_dry_var),
             ("Dọn sâu", self._docx_q_deep_var),
+            ("Ghi đè đích đã có", self._docx_q_force_var),
         ]:
             tk.Checkbutton(r3, text=text, variable=var,
                            bg=C["panel"], fg=C["text"], selectcolor=C["success"],
@@ -320,6 +321,7 @@ class DocxConvertMixin:
         bak = self._docx_q_bak_var.get().strip() or self._docx_q_default_backup()
         dry = bool(self._docx_q_dry_var.get())
         deep = bool(self._docx_q_deep_var.get())
+        force = bool(self._docx_q_force_var.get())
 
         if not src:
             messagebox.showwarning("Thiếu nguồn", "Chọn ổ đĩa hoặc thư mục cần quét.")
@@ -350,6 +352,9 @@ class DocxConvertMixin:
             if deep:
                 msg += ("\n⚠ DỌN SÂU: xóa thật OLE/ActiveX, DDE, link, hyperlink, "
                         "metadata, chữ ký số khỏi file đầu ra.\n")
+            if force:
+                msg += ("\n⚠ GHI ĐÈ: nếu đích đã tồn tại nhưng KHÔNG nằm trong lần quét này, "
+                        "tool vẫn thay và giữ bản cũ trong Backup (*.replaced).\n")
             msg += "\nTiếp tục?"
             if not messagebox.askyesno("Cách ly & dọn tại chỗ", msg, icon="warning"):
                 return
@@ -365,6 +370,7 @@ class DocxConvertMixin:
                 backup_root=bak,
                 dry_run=dry,
                 deep=deep,
+                force=force,
                 on_log=lambda m: self._off_log(m, util=True),
                 on_progress=self._docx_progress,
                 on_status=self._docx_status,
@@ -374,8 +380,14 @@ class DocxConvertMixin:
         def _done(res):
             self._docx_prog_var.set(100 if res.success else 0)
             if not res.success:
+                err = str(res.error)
+                hint = ""
+                if "--force" in err:
+                    hint = ("\n\nBật ô 'Ghi đè đích đã có' rồi chạy lại, hoặc bỏ qua "
+                            "file đang có đích trùng.")
                 self._docx_prog_lbl.set("Lỗi")
-                messagebox.showerror("Cách ly", f"Không chạy được:\n{res.error}")
+                self._off_log(f"[LỖI] {err}", util=True)
+                messagebox.showerror("Cách ly", f"Không chạy được:\n{err}{hint}")
                 return
             s = res.value or {}
             journal = s.get("journal", "") or ""

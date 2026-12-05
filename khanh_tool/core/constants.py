@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 
 APP_TITLE   = "KHANHNQ - WINDOWS TECHNICIAN TOOL"
-APP_VERSION = "v5.17.5-stable"
+APP_VERSION = "v5.17.6-stable"
 PHONE       = "0362102648"
 
 # GitHub update

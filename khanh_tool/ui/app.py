@@ -314,6 +314,7 @@ class TechTool(
             value=str(Path(os.environ.get("USERPROFILE", "C:\\")) / "KhanhToolQuarantine"))
         self._docx_q_dry_var  = tk.BooleanVar(value=True)
         self._docx_q_deep_var = tk.BooleanVar(value=False)
+        self._docx_q_force_var = tk.BooleanVar(value=False)
         self._docx_q_undo_done_var = tk.BooleanVar(value=False)
         self._docx_last_journal: str = ""
 
