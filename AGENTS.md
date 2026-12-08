@@ -1,7 +1,7 @@
 # AGENTS.md
 
 ## Scope
-- Windows-only Python/Tkinter desktop app (`KHANHNQ TECH TOOL`, `khanh_tool/`). No git repo, no CI, no lint/test/typecheck config, no dependency manifest found.
+- Windows-only Python/Tkinter desktop app (`KHANHNQ TECH TOOL`, `khanh_tool/`). Git repo (`main`). CI: `.github/workflows/release.yml` builds the EXE on `v*` tags (or manual dispatch) and attaches `KHANHNQ_TECH_TOOL-<tag>-windows.zip` to a GitHub Release. No lint/test/typecheck config, no dependency manifest (runtime is stdlib only).
 - Do not edit generated/runtime artifacts: `**/__pycache__/`, `system_repair.log`, `khanh_tool/build_temp/`, `khanh_tool/dist/`.
 
 ## Commands

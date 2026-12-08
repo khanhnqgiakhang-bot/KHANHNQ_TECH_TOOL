@@ -4,9 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 @AGENTS.md
 
-## Corrections / additions to AGENTS.md
+## Additions to AGENTS.md
 
-- This **is** a git repo (`main`), and CI exists: `.github/workflows/release.yml` builds the EXE with PyInstaller (Python 3.11, `windows-latest`) on `v*` tags or manual dispatch, zips `khanh_tool/dist/KHANHNQ_TECH_TOOL/*` as `KHANHNQ_TECH_TOOL-<tag>-windows.zip`, and attaches it to a GitHub Release. Still no lint/test suite.
 - Runtime is Python 3.9+ **stdlib only** — don't add third-party dependencies to the app (PyInstaller is build-only).
 - App version lives in `khanh_tool/core/constants.py` (`APP_VERSION`, e.g. `v5.17.7-stable`); README states it too, keep both in sync when bumping.
 - Manual build without `BUILD.bat` (from `khanh_tool\`):

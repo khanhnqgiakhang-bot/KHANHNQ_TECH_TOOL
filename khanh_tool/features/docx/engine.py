@@ -2101,7 +2101,7 @@ def quarantine_convert(roots, *, backup_root, dry_run=False, excludes=(),
 
     # Nhật ký ghi TRƯỚC khi đụng vào từng file, và CHỈ cho file thực sự được
     # nộp: hủy sớm không được để lại dòng 'copy' của file chưa đụng vào.
-    stage("move", 0, n, "Bắt đầu sao lưu bản gốc")
+    stage("clean", 0, n, "Bắt đầu dọn (bản gốc được sao lưu sau khi có bản sạch)")
 
     def task_for(plan: dict) -> tuple:
         return (str(plan["src"]), str(plan["backup"]),
@@ -2157,7 +2157,7 @@ def quarantine_convert(roots, *, backup_root, dry_run=False, excludes=(),
                         stopped = True
                         break
                     _journal_write(journal_path, "copy", plan)
-                    stage("move", len(submitted) + 1, n, plan["src"].name)
+                    stage("clean", len(submitted) + 1, n, plan["src"].name)
                     submitted.append((plan, pool.submit(_quarantine_convert_task,
                                                         task_for(plan))))
                 # Hủy không được làm mất kết quả của file đã nộp: thu hết các
@@ -2170,7 +2170,7 @@ def quarantine_convert(roots, *, backup_root, dry_run=False, excludes=(),
                     stopped = True
                     break
                 _journal_write(journal_path, "copy", plan)
-                stage("move", index, n, plan["src"].name)
+                stage("clean", index, n, plan["src"].name)
                 handle(plan, _quarantine_convert_task(task_for(plan)), index)
     except BaseException:
         # BrokenProcessPool / Ctrl+C / lỗi callback: bản gốc không nằm trong
