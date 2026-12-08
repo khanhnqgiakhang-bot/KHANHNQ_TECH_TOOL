@@ -105,6 +105,12 @@ class DocxConvertMixin:
 
         r5 = self._row(g, pady=(px(1), px(2)))
         tk.Checkbutton(
+            r5, text="Sao lưu cả file đã sạch",
+            variable=self._docx_q_backup_clean_var,
+            bg=C["panel"], fg=C["text"], selectcolor=C["success"],
+            activebackground=C["panel"], font=self._fn, cursor="hand2",
+        ).pack(side=tk.LEFT, padx=px(2))
+        tk.Checkbutton(
             r5, text="Gồm cả file đã dọn xong (hoàn tác)",
             variable=self._docx_q_undo_done_var,
             bg=C["panel"], fg=C["text"], selectcolor=C["success"],
@@ -112,12 +118,22 @@ class DocxConvertMixin:
         ).pack(side=tk.LEFT, padx=px(2))
         self._btn(r5, "📂 Mở nhật ký", self._docx_q_open_journal_dir)
 
+        # ── Defender: AV hay báo virus chính file .docm gốc ──────
+        r6 = self._row(g, pady=(px(1), px(2)))
+        self._btn(r6, "🛡 Kiểm tra Defender", self._docx_defender_report)
+        self._btn(r6, "➕ Loại trừ Backup", self._docx_defender_exclude_add)
+        self._btn(r6, "➖ Bỏ loại trừ", self._docx_defender_exclude_remove)
+
         tk.Label(
             g,
             text=("Bản gốc được COPY vào Backup trước, chỉ xóa sau khi đã có file sạch "
                   "tại chỗ (đổi tên .docm → .docx). Chạy thử để xem trước. "
                   "Khôi phục = chọn file .jsonl trong <Backup>\\.journal\\; file đang "
-                  "có tại chỗ không bao giờ bị đè."),
+                  "có tại chỗ không bao giờ bị đè.\n"
+                  "Nếu AV báo virus: đó thường là file .docm gốc (file nhiễm) bị AV bắt "
+                  "khi tool sao chép — bản .docx sạch không còn VBA. AV xóa bản sao thì "
+                  "tool vẫn dọn xong file gốc và cảnh báo (không lưu được backup). Xem "
+                  "file nào bị bắt bằng nút 🛡 Kiểm tra Defender."),
             bg=C["panel"], fg=C["text_dim"], font=self._fd,
             justify=tk.LEFT, wraplength=px(400),
         ).pack(anchor=tk.W, padx=px(8), pady=(0, px(4)))
@@ -181,6 +197,23 @@ class DocxConvertMixin:
         self._docx_prog_var.set(0)
         self._docx_prog_lbl.set(text)
 
+    @staticmethod
+    def _docx_av_hint(err: object, src: Path | None = None) -> str:
+        """Gợi ý khi lỗi có dấu hiệu do phần mềm diệt virus (file .docm bị bắt)."""
+        text = str(err).lower()
+        keywords = (
+            "access is denied", "being used by another process",
+            "the process cannot access", "permission denied", "0x80070005",
+            "virus", "threat", "quarantin", "operation did not complete",
+            "không tìm thấy file", "khong tim thay file",
+        )
+        deleted = src is not None and not Path(src).exists()
+        if not (deleted or any(k in text for k in keywords)):
+            return ""
+        return ("Có thể phần mềm diệt virus đang khóa/xóa file .docm gốc khi tool sao chép — "
+                "file nhiễm bị AV bắt là bình thường. Mở lịch sử bảo vệ của AV để khôi phục "
+                "file, hoặc bấm '🛡 Kiểm tra Defender' để xem file nào bị bắt.")
+
     def _docx_run(self) -> None:
         from khanh_tool.features.docx import engine as E
 
@@ -243,6 +276,7 @@ class DocxConvertMixin:
                     cancel=self._docx_cancel.is_set,
                 )
             ok = err = 0
+            av_hits = 0
             for i, src in enumerate(files, 1):
                 if self._docx_cancel.is_set():
                     self._off_log("[HỦY] Dừng theo yêu cầu.", util=True)
@@ -255,10 +289,15 @@ class DocxConvertMixin:
                     self._off_log(f"✔ {src.name} → {dst.name}", util=True)
                 except Exception as e:
                     err += 1
-                    self._off_log(f"✘ {src.name}: {e}", util=True)
+                    hint = self._docx_av_hint(e, src)
+                    if hint:
+                        av_hits += 1
+                    self._off_log(
+                        f"✘ {src.name}: {e}" + (f"\n   ↳ {hint}" if hint else ""), util=True)
                     log_event(f"docx_clean error: {src} - {e}", "WARNING")
                 self._docx_progress(i, total)
-            return {"found": total, "ok": ok, "error": err, "mode": "files"}
+            return {"found": total, "ok": ok, "error": err, "mode": "files",
+                    "av": av_hits}
 
         def _done(res):
             self._docx_prog_var.set(100 if res.success else 0)
@@ -279,8 +318,13 @@ class DocxConvertMixin:
             self._docx_prog_lbl.set(f"Xong: {ok}/{found} file")
             self._off_log(f"Tổng: {found} file | OK: {ok} | Lỗi: {err}{tail}", util=True)
             if err:
+                extra_av = ""
+                if s.get("av"):
+                    extra_av = ("\n\nCó file bị AV khóa/xóa khi đang dọn — mở lịch sử bảo vệ "
+                                "của phần mềm diệt virus, hoặc dùng nút 🛡 Kiểm tra Defender.")
                 messagebox.showwarning("Dọn macro",
-                                       f"Xong nhưng có {err} file lỗi.\nXem log để biết chi tiết.")
+                                       f"Xong nhưng có {err} file lỗi.\n"
+                                       f"Xem log để biết chi tiết.{extra_av}")
             else:
                 messagebox.showinfo("Dọn macro",
                                     f"Hoàn tất {ok}/{found} file.\n"
@@ -295,6 +339,175 @@ class DocxConvertMixin:
         if ev is not None:
             ev.set()
             self._off_log("[HỦY] Đã gửi yêu cầu dừng — chờ file hiện tại xong.", util=True)
+
+    # ── Microsoft Defender (AV hay báo virus khi dọn file có macro) ──
+    _DEFENDER_REPORT_PS = (
+        "$ErrorActionPreference='SilentlyContinue'\n"
+        # PS 5.1 ghi stdout theo codepage OEM -> tiếng Việt bị hỏng khi Python đọc.
+        "try { [Console]::OutputEncoding = "
+        "New-Object System.Text.UTF8Encoding $false } catch { }\n"
+        "if (-not (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue)) {\n"
+        "  Write-Output 'NO_DEFENDER'; exit 0 }\n"
+        "$st = Get-MpComputerStatus\n"
+        "$names = @{}\n"
+        "Get-MpThreat | ForEach-Object { if ($_.ThreatID) { "
+        "$names[[string]$_.ThreatID] = \"$($_.ThreatName)\" } }\n"
+        "$det = @(Get-MpThreatDetection | Sort-Object InitialDetectionTime "
+        "-Descending | Select-Object -First 5 | ForEach-Object {\n"
+        "  $res = @($_.Resources)\n"
+        "  [pscustomobject]@{ time = \"$($_.InitialDetectionTime)\"; "
+        "threat = \"$($_.ThreatID)\"; "
+        "name = \"$($names[[string]$_.ThreatID])\"; "
+        "files = (($res | Select-Object -First 5) -join '; '); "
+        "more = [Math]::Max(0, $res.Count - 5) } })\n"
+        "$pref = Get-MpPreference\n"
+        "[pscustomobject]@{ antivirus = [bool]$st.AntivirusEnabled; "
+        "realtime = [bool]$st.RealTimeProtectionEnabled; "
+        "exclusions = @($pref.ExclusionPath | Where-Object { $_ }); "
+        "detections = $det } "
+        "| ConvertTo-Json -Depth 4 -Compress\n"
+    )
+
+    @staticmethod
+    def _ps_q(value: str) -> str:
+        """Bọc chuỗi thành literal PowerShell (an toàn với dấu nháy)."""
+        return "'" + str(value).replace("'", "''") + "'"
+
+    @staticmethod
+    def _docx_short_path(text: str, limit: int = 88) -> str:
+        """Rút gọn đường dẫn cho hộp thoại: giữ tên file, cắt bớt thư mục giữa."""
+        p = text.replace("containerfile:", "").replace("file:", "").strip().lstrip("_")
+        if len(p) <= limit:
+            return p
+        head, _, tail = p.rpartition("\\")
+        return f"{head[:max(0, limit - len(tail) - 4)]}…\\{tail}"
+
+    def _docx_defender_report(self) -> None:
+        from khanh_tool.core.command_runner import runner
+
+        if self.tq.is_busy("docx_job") or self.tq.is_busy("docx_defender"):
+            messagebox.showwarning("Đang chạy", "Đang có tác vụ, vui lòng chờ...")
+            return
+
+        bak = self._docx_q_bak_var.get().strip() or self._docx_q_default_backup()
+        self._off_log("── KIỂM TRA MICROSOFT DEFENDER ──", util=True)
+
+        def _worker():
+            return runner.ps(self._DEFENDER_REPORT_PS, timeout=45)
+
+        def _done(res):
+            if not res.success:
+                self._off_log(f"[LỖI] {res.error}", util=True)
+                messagebox.showerror("Defender", f"Không chạy được PowerShell:\n{res.error}")
+                return
+            out = (res.value.stdout or "").strip()
+            if not out or out.startswith("NO_DEFENDER"):
+                msg = ("Không thấy Microsoft Defender (có thể máy dùng AV khác).\n\n"
+                       "Xem lịch sử cách ly trong phần mềm diệt virus đang dùng; "
+                       "file bị bắt thường chính là .docm gốc.")
+                self._off_log(msg.replace("\n", " "), util=True)
+                messagebox.showinfo("Defender", msg)
+                return
+            try:
+                import json
+                data = json.loads(out)
+            except Exception:
+                self._off_log(out, util=True)
+                messagebox.showinfo("Defender", out[:2000])
+                return
+
+            lines = [
+                "Real-time Protection: " + ("BẬT" if data.get("realtime") else "TẮT"),
+                f"Backup: {bak}",
+            ]
+            exclusions = [str(x) for x in (data.get("exclusions") or []) if str(x).strip()
+                          and str(x).lower() != "none"]
+            if exclusions:
+                lines.append("Thư mục đang được loại trừ:")
+                lines += [f"  • {x}" for x in exclusions[:10]]
+            else:
+                lines.append("Chưa có thư mục nào được loại trừ.")
+            hits = data.get("detections") or []
+            if hits:
+                lines.append("")
+                lines.append(f"Lần phát hiện gần đây ({len(hits)}):")
+                for h in hits:
+                    name = str(h.get("name") or "").strip()
+                    threat = str(h.get("threat") or "?")
+                    label = f"{name} ({threat})" if name else f"threat {threat}"
+                    files = str(h.get("files") or "").strip()
+                    lines.append(f"  • {h.get('time', '?')} — {label}")
+                    for f in [p.strip() for p in files.split(";") if p.strip()]:
+                        lines.append(f"      {self._docx_short_path(f, 88)}")
+                    more = int(h.get("more") or 0)
+                    if more:
+                        lines.append(f"      … và {more} file khác")
+            else:
+                lines.append("")
+                lines.append("Không có bản ghi phát hiện nào trong Defender.")
+
+            text = "\n".join(lines)
+            for line in lines:
+                self._off_log(line, util=True)
+            messagebox.showinfo("Microsoft Defender", text[:2500])
+
+        self.tq.submit("docx_defender", _worker, on_done=_done)
+
+    def _docx_defender_exclude_add(self) -> None:
+        from khanh_tool.core.command_runner import runner
+
+        bak = self._docx_q_bak_var.get().strip() or self._docx_q_default_backup()
+        if not Path(bak).is_dir():
+            messagebox.showwarning(
+                "Loại trừ Backup",
+                f"Thư mục Backup chưa tồn tại:\n{bak}\n\nChạy cách ly ít nhất một lần trước.")
+            return
+        if not messagebox.askyesno(
+            "Loại trừ Defender",
+            f"Thêm thư mục Backup vào danh sách loại trừ của Microsoft Defender?\n\n{bak}\n\n"
+            "Chỉ nên làm khi AV liên tục cách ly bản gốc trong Backup khiến bạn không "
+            "hoàn tác được.\n\n"
+            "Lưu ý: thư mục này CHỨA FILE NHIỄM MACRO (đó là bản gốc để khôi phục). "
+            "Chỉ loại trừ đúng thư mục Backup — tuyệt đối không loại trừ cả ổ đĩa.",
+            icon="warning",
+        ):
+            return
+
+        script = (f"Add-MpPreference -ExclusionPath {self._ps_q(bak)} "
+                  "-ErrorAction Stop; if ($?) { 'OK' }")
+        r = runner.ps(script, timeout=90)
+        if not r.ok:
+            messagebox.showerror("Loại trừ Defender",
+                                 f"Không thêm được loại trừ:\n{(r.stderr or r.stdout).strip()}")
+            return
+        self._off_log(f"[DEFENDER] Đã loại trừ thư mục: {bak}", util=True)
+        log_event(f"defender exclusion added: {bak}", "INFO")
+        messagebox.showinfo("Loại trừ Defender",
+                            f"Đã loại trừ:\n{bak}\n\n"
+                            "AV sẽ không cách ly bản gốc trong Backup nữa, "
+                            "nút hoàn tác hoạt động ổn định.")
+
+    def _docx_defender_exclude_remove(self) -> None:
+        from khanh_tool.core.command_runner import runner
+
+        bak = self._docx_q_bak_var.get().strip() or self._docx_q_default_backup()
+        if not messagebox.askyesno(
+            "Bỏ loại trừ",
+            f"Bỏ loại trừ Defender cho thư mục:\n{bak}\n\n"
+            "Sau đó AV có thể cách ly bản gốc trong Backup (không hoàn tác được).\n"
+            "Tiếp tục?",
+        ):
+            return
+        script = (f"Remove-MpPreference -ExclusionPath {self._ps_q(bak)} "
+                  "-ErrorAction Stop; if ($?) { 'OK' }")
+        r = runner.ps(script, timeout=90)
+        if not r.ok:
+            messagebox.showerror("Bỏ loại trừ",
+                                 f"Không bỏ được loại trừ:\n{(r.stderr or r.stdout).strip()}")
+            return
+        self._off_log(f"[DEFENDER] Đã bỏ loại trừ: {bak}", util=True)
+        log_event(f"defender exclusion removed: {bak}", "INFO")
+        messagebox.showinfo("Bỏ loại trừ", f"Đã bỏ loại trừ:\n{bak}")
 
     # ── Cách ly tại chỗ + khôi phục ─────────────────────────────
     def _docx_q_default_backup(self) -> str:
@@ -322,6 +535,7 @@ class DocxConvertMixin:
         dry = bool(self._docx_q_dry_var.get())
         deep = bool(self._docx_q_deep_var.get())
         force = bool(self._docx_q_force_var.get())
+        backup_clean = bool(self._docx_q_backup_clean_var.get())
 
         if not src:
             messagebox.showwarning("Thiếu nguồn", "Chọn ổ đĩa hoặc thư mục cần quét.")
@@ -371,6 +585,7 @@ class DocxConvertMixin:
                 dry_run=dry,
                 deep=deep,
                 force=force,
+                backup_clean=backup_clean,
                 on_log=lambda m: self._off_log(m, util=True),
                 on_progress=self._docx_progress,
                 on_status=self._docx_status,
@@ -385,8 +600,11 @@ class DocxConvertMixin:
                 if "--force" in err:
                     hint = ("\n\nBật ô 'Ghi đè đích đã có' rồi chạy lại, hoặc bỏ qua "
                             "file đang có đích trùng.")
+                av = self._docx_av_hint(err)
+                if av:
+                    hint += f"\n\n{av}"
                 self._docx_prog_lbl.set("Lỗi")
-                self._off_log(f"[LỖI] {err}", util=True)
+                self._off_log(f"[LỖI] {err}" + (f"\n   ↳ {av}" if av else ""), util=True)
                 messagebox.showerror("Cách ly", f"Không chạy được:\n{err}{hint}")
                 return
             s = res.value or {}
@@ -395,20 +613,51 @@ class DocxConvertMixin:
                 self._docx_last_journal = journal
             line = (f"Tổng: {s.get('found', 0)} | OK: {s.get('ok', 0)} | "
                     f"Lỗi: {s.get('error', 0)} | Bỏ qua: {s.get('unsupported', 0)}")
+            if s.get("already_clean"):
+                line += f" | Đã sạch: {s['already_clean']}"
+            if s.get("dry_run"):
+                planned = sum(1 for r in s.get("results", [])
+                              if r.get("status") == "dry-run")
+                line += f" | Sẽ dọn: {planned}"
             self._docx_prog_lbl.set(
                 ("Chạy thử xong — " if s.get("dry_run") else "Xong — ") + line)
             self._off_log(line, util=True)
             if journal:
                 self._off_log(f"[NHẬT KÝ] {journal}", util=True)
+
+            notes = []
+            if s.get("backup_failed"):
+                notes.append(
+                    f"{s['backup_failed']} file đã dọn xong nhưng KHÔNG lưu được bản sao "
+                    "lưu — thường do phần mềm diệt virus xóa file .docm ngay khi vừa "
+                    "copy. Bản .docx sạch ở đúng chỗ cũ; bản gốc .docm của các file "
+                    "này không còn trong Backup nên không hoàn tác được.")
+            if s.get("warnings"):
+                notes.append(
+                    f"{s['warnings']} file đã dọn nhưng không xóa được bản gốc .docm "
+                    "(file đang bị khóa) — bản gốc vẫn nằm cạnh file sạch.")
+            if notes:
+                self._off_log("[CẢNH BÁO] " + " ".join(notes), util=True)
             messagebox.showinfo(
                 "Cách ly & dọn tại chỗ",
                 ("CHẠY THỬ — chưa đụng file nào.\n\n" if s.get("dry_run") else "")
                 + line
+                + "".join("\n\n⚠ " + n for n in notes)
                 + ("\n\nNhật ký:\n" + journal if journal else "")
                 + "\n\nKhôi phục bằng nút '↩ Khôi phục từ nhật ký'.")
             if s.get("error"):
-                messagebox.showwarning("Cách ly",
-                                       f"Có {s['error']} file lỗi — xem log để biết chi tiết.")
+                messagebox.showwarning(
+                    "Cách ly",
+                    f"Có {s['error']} file lỗi — xem log để biết chi tiết.\n\n"
+                    "Nếu lỗi kiểu 'Access is denied' / 'file đang được dùng' thì thường do "
+                    "phần mềm diệt virus khóa file .docm — bấm 🛡 Kiểm tra Defender để xem.")
+            elif s.get("backup_failed"):
+                messagebox.showwarning(
+                    "Cách ly",
+                    f"{s['backup_failed']} file không lưu được bản sao lưu.\n\n"
+                    "Đây thường là Defender phát hiện macro trong file .docm vừa copy "
+                    "và xóa bản sao đó — file gốc vẫn đã được dọn thành .docx sạch.\n\n"
+                    "Bấm 🛡 Kiểm tra Defender để xem tên mối đe dọa cụ thể.")
 
         self.tq.submit("docx_job", _worker, on_done=_done)
 
@@ -468,7 +717,9 @@ class DocxConvertMixin:
             restored = s.get("restored", 0)
             moves = s.get("moves", 0)
             txt = (f"Đã khôi phục {restored}/{moves} file"
-                   + (f", {s.get('unresolved', 0)} lỗi" if s.get("unresolved") else ""))
+                   + (f", {s.get('unresolved', 0)} lỗi" if s.get("unresolved") else "")
+                   + (f", {s['no_backup']} file không có bản sao lưu"
+                      if s.get("no_backup") else ""))
             self._docx_prog_lbl.set(txt)
             self._off_log(txt, util=True)
             if restored == 0 and moves:

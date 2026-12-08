@@ -916,6 +916,15 @@ def _bulk_destination(src: Path, roots: list[Path], output_root: Path | None,
     return (output_root or Path(".")) / rel.with_name(_out_name(Path(rel.name), False).name)
 
 
+def _is_zip_source(src: Path) -> bool:
+    """True nếu file nguồn mở được như ZIP — để phân biệt file không phải
+    OOXML (bỏ qua) với BadZipFile phát sinh từ đầu ra của tool (lỗi thật)."""
+    try:
+        return zipfile.is_zipfile(str(_win_long(Path(src))))
+    except OSError:
+        return False
+
+
 def _convert_task(task: tuple) -> dict:
     """Chạy trong tiến trình riêng khi dùng --workers > 1."""
     src_s, dst_s, force, max_mb = task[:4]
@@ -932,6 +941,15 @@ def _convert_task(task: tuple) -> dict:
             removed.append("dọn sâu:" + ",".join(report["deep_removed"]))
         return {"src": str(src), "dst": str(dst), "status": "ok",
                 "removed": ";".join(removed), "error": ""}
+    except zipfile.BadZipFile as exc:
+        if _is_zip_source(src):
+            # Nguồn là ZIP hợp lệ → BadZipFile đến từ đầu ra của tool: là LỖI.
+            return {"src": str(src), "dst": str(dst), "status": "error",
+                    "removed": "", "error": f"BadZipFile: {exc}"}
+        # .doc/.xls đổi đuôi hoặc file hỏng: không phải lỗi của tool.
+        return {"src": str(src), "dst": str(dst), "status": "unsupported",
+                "removed": "",
+                "error": "không phải file OOXML (ZIP hỏng hoặc .doc/.xls đổi đuôi)"}
     except Exception as exc:
         return {"src": str(src), "dst": str(dst), "status": "error",
                 "removed": "", "error": f"{type(exc).__name__}: {exc}"}
@@ -1579,6 +1597,7 @@ def restore_from_journal(journal, *, on_log=None,
     moves: list[dict] = []          # 'move' (cũ) lẫn 'copy' (mới)
     done: set[str] = set()
     replaced: set[str] = set()
+    no_backup: set[str] = set()     # đã dọn nhưng AV/lỗi làm mất bản sao lưu
     for line in path.read_text(encoding="utf-8-sig").splitlines():
         if not line.strip():
             continue
@@ -1593,13 +1612,23 @@ def restore_from_journal(journal, *, on_log=None,
             done.add(key)
         elif row.get("op") == "replace" and key:
             replaced.add(key)
+        elif row.get("op") == "backup_failed" and key:
+            no_backup.add(key)
 
     restored = 0
     missing = 0
+    skipped_no_backup = 0
     for row in reversed(moves):
         key = str(row["src"]).casefold()
         if row.get("tmp"):
             _remove_tmp(row["tmp"], log)
+        if key in no_backup:
+            if include_completed:
+                skipped_no_backup += 1
+                log(f"[KHÔNG CÓ BẢN SAO LƯU] {_display_path(Path(row['src']))}: "
+                    "lúc dọn không lưu được bản gốc (thường do AV) — "
+                    "chỉ còn bản sạch, không khôi phục được.")
+            continue
         if not include_completed and (key in done or key in replaced):
             continue
         src = Path(row["src"])
@@ -1632,14 +1661,38 @@ def restore_from_journal(journal, *, on_log=None,
                 if str(row["src"]).casefold() not in done:
                     fh.write(json.dumps({"op": "done", "src": row["src"]},
                                         ensure_ascii=False) + "\n")
-    return {"moves": len(moves), "restored": restored, "unresolved": missing}
+    return {"moves": len(moves), "restored": restored, "unresolved": missing,
+            "no_backup": skipped_no_backup}
+
+
+# Gợi ý dùng chung khi COPY bản gốc thất bại. Nguyên nhân thực tế gặp nhiều
+# nhất khi chạy cả ổ: AV (Defender) nhận diện macro trong file .docm vừa được
+# sao chép ra chỗ khác rồi xóa/khoá ngay, làm copy2 ném OSError (Errno 22/13).
+_AV_COPY_HINT = (
+    "thường do phần mềm diệt virus xoá/khoá file .docm ngay khi vừa sao chép "
+    "(Defender nhận diện macro trong bản sao)"
+)
+
+
+def _drop_tmp(tmp: Path) -> None:
+    try:
+        os.unlink(_win_long(tmp))
+    except OSError:
+        pass
 
 
 def _quarantine_convert_task(task: tuple) -> dict:
-    """Một file: COPY vào backup → dọn ra file tạm → os.replace → xóa bản gốc.
+    """Một file: dọn ra file tạm → COPY bản gốc vào backup → os.replace → xóa gốc.
 
-    Bản gốc không bao giờ bị dời đi trước: chỉ bị xóa SAU khi đã có đầu ra
-    sạch tại đích. File bị khóa/lỗi chỉ làm hỏng chính nó, không hủy cả đợt.
+    Thứ tự cố ý: bản sạch được tạo TRƯỚC khi đụng vào bản gốc, bản gốc chỉ bị
+    xóa sau khi bản sạch đã nằm đúng chỗ. Nhờ vậy bản sao lưu chỉ là "best
+    effort": nếu AV xóa file .docm vừa copy (copy2 ném OSError) thì ta vẫn dọn
+    xong file gốc và chỉ cảnh báo là không giữ được bản sao lưu — thay vì bỏ
+    dở cả file như trước.
+
+    File không phải OOXML (ZIP hỏng, .doc/.xls đổi đuôi) trả ``unsupported``
+    để không bị tính là lỗi.
+
     Chỉ trả dict — chạy được trong ProcessPoolExecutor, không đụng Tk/console.
     """
     src_s, backup_s, existing_s, return_s, tmp_s, max_mb, deep = task
@@ -1650,54 +1703,93 @@ def _quarantine_convert_task(task: tuple) -> dict:
     # dùng lại, không tự tạo tên theo PID của mình (nếu không nhật ký không dọn
     # được file tạm khi chết giữa chừng).
     tmp = Path(tmp_s)
+
+    # 1) Dọn từ chính bản gốc ra file tạm: chỉ đọc bản gốc, chưa ghi đè gì.
+    try:
+        report = convert_one(_win_long(src), _win_long(tmp), force=True,
+                             max_uncompressed_mb=max_mb, deep=deep,
+                             compute_hashes=False)
+    except zipfile.BadZipFile as exc:
+        _drop_tmp(tmp)
+        if _is_zip_source(src):
+            # Nguồn là ZIP hợp lệ → lỗi ở đầu ra của tool, không được giấu.
+            return {"status": "error", "removed": "", "replaced": False,
+                    "warn": "", "backup_warn": "",
+                    "error": f"BadZipFile: {exc}"}
+        return {"status": "unsupported", "removed": "", "replaced": False,
+                "warn": "", "backup_warn": "",
+                "error": "không phải file OOXML (ZIP hỏng hoặc .doc/.xls đổi đuôi)"}
+    except Exception as exc:
+        _drop_tmp(tmp)
+        return {"status": "error", "removed": "", "replaced": False,
+                "warn": "", "backup_warn": "",
+                "error": f"{type(exc).__name__}: {exc}"}
+
+    # 2) Đích cũ (*.replaced) phải giữ được trước khi bị thay; không giữ được
+    # thì dừng, tuyệt đối không đè mất file đang có.
     try:
         if existing is not None:
             existing.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(str(_win_long(returned)), str(_win_long(existing)))
+    except Exception as exc:
+        _drop_tmp(tmp)
+        return {"status": "error", "removed": "", "replaced": False,
+                "warn": "", "backup_warn": "",
+                "error": f"không sao lưu được đích cũ: {type(exc).__name__}: {exc}"}
+
+    # 3) Bản sao lưu: best-effort (xem docstring). Lỗi ở đây không chặn việc dọn.
+    backup_warn = ""
+    try:
         backup.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(str(_win_long(src)), str(_win_long(backup)))
-        report = convert_one(_win_long(backup), _win_long(tmp), force=True,
-                             max_uncompressed_mb=max_mb, deep=deep,
-                             compute_hashes=False)
-        os.replace(str(_win_long(tmp)), str(_win_long(returned)))
-
-        removed = list(report["removed_parts"])
-        if report.get("duplicate_parts"):
-            removed.append("trùng tên đã bỏ:" + ",".join(report["duplicate_parts"]))
-        if report.get("deep_removed"):
-            removed.append("dọn sâu:" + ",".join(report["deep_removed"]))
-        warn = ""
-        if _resolve(returned) != _resolve(src):
-            # .docm/.xlsm đổi đuôi: bản gốc phải rời vị trí cũ. Với .docx/.xlsx
-            # đích chính là src nên os.replace ở trên đã thay xong, không xóa nữa.
-            try:
-                src.unlink()
-            except OSError as exc:
-                warn = f"Không xóa được bản gốc {src.name}: {exc}"
-        return {"status": "ok", "removed": ";".join(removed), "error": "",
-                "warn": warn, "replaced": True}
     except Exception as exc:
-        # Backup chỉ là bản sao — bản gốc vẫn nguyên tại src, không cần kéo về.
-        # Dọn file tạm để lần chạy sau không nhầm của cũ.
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
+        backup_warn = f"{type(exc).__name__}: {exc}"
+        # copy2 hỏng giữa chừng có thể để lại bản sao cụt: xóa đi, nếu không
+        # "Khôi phục từ nhật ký" sẽ trả file hỏng về chỗ bản gốc đã bị xóa.
+        _drop_tmp(backup)
+
+    # 4) Đưa bản sạch vào đúng chỗ, rồi mới xóa bản gốc (nếu đổi đuôi).
+    try:
+        os.replace(str(_win_long(tmp)), str(_win_long(returned)))
+    except Exception as exc:
+        _drop_tmp(tmp)
         return {"status": "error", "removed": "", "replaced": False,
-                "warn": "", "error": f"{type(exc).__name__}: {exc}"}
+                "warn": "", "backup_warn": backup_warn,
+                "error": f"{type(exc).__name__}: {exc}"}
+
+    removed = list(report["removed_parts"])
+    if report.get("duplicate_parts"):
+        removed.append("trùng tên đã bỏ:" + ",".join(report["duplicate_parts"]))
+    if report.get("deep_removed"):
+        removed.append("dọn sâu:" + ",".join(report["deep_removed"]))
+    warn = ""
+    if _resolve(returned) != _resolve(src):
+        # .docm/.xlsm đổi đuôi: bản gốc phải rời vị trí cũ. Với .docx/.xlsx
+        # đích chính là src nên os.replace ở trên đã thay xong, không xóa nữa.
+        try:
+            src.unlink()
+        except OSError as exc:
+            warn = f"Không xóa được bản gốc {src.name}: {exc}"
+    return {"status": "ok", "removed": ";".join(removed), "error": "",
+            "warn": warn, "backup_warn": backup_warn, "replaced": True}
 
 
 def quarantine_convert(roots, *, backup_root, dry_run=False, excludes=(),
                        force=False, max_uncompressed_mb=512, workers=1,
                        report=None, on_progress=None, on_log=None, deep=False,
                        on_status=None, journal=None, cancel=None,
-                       include_onedrive=False) -> dict:
-    """Quét ổ: COPY bản gốc vào backup -> dọn ra tạm -> os.replace -> xóa bản gốc.
+                       include_onedrive=False, backup_clean=False) -> dict:
+    """Quét ổ: dọn ra tạm -> COPY bản gốc vào backup -> os.replace -> xóa bản gốc.
 
     Bản gốc chỉ bị xóa SAU khi đã có đầu ra sạch tại đích, nên mất điện giữa
     chừng không bao giờ làm mất tài liệu. File bị khóa/lỗi bỏ qua từng file,
-    không hủy cả đợt. File đã sạch (không có gì để dọn) không bị dời/ghi lại.
-    Backup giữ cấu trúc: ``backup_root/<ổ>/<đường dẫn tương đối>``.
+    không hủy cả đợt. File đã sạch (không có gì để dọn) không bị dời/ghi lại;
+    chỉ khi ``backup_clean=True`` mới copy chúng vào backup (mặc định tắt vì
+    quét cả ổ có thể phải copy hàng trăm file .docx vô ích).
+
+    Backup giữ cấu trúc: ``backup_root/<ổ>/<đường dẫn tương đối>``. Bản sao lưu
+    là best-effort: AV xóa file .docm vừa copy thì vẫn dọn được file gốc, chỉ
+    cảnh báo (xem ``backup_failed`` trong summary).
 
     Nếu đích đã có file và ``force=True``, file cũ đó cũng được copy vào backup
     với hậu tố ``.replaced`` trước khi thay — ``--restore`` trả lại được cả hai.
@@ -1773,13 +1865,15 @@ def quarantine_convert(roots, *, backup_root, dry_run=False, excludes=(),
                "dry_run": dry_run, "deep": deep, "walk_errors": walk_errors,
                "results": results, "report": str(report) if report else "",
                "restored": 0, "warnings": 0, "already_clean": 0, "force": force,
-               "cloud_only": 0,
+               "cloud_only": 0, "backup_failed": 0, "backup_clean": backup_clean,
                "journal": _display_path(journal_path) if journal_path else ""}
 
     mode = "dọn sâu" if deep else "chỉ bỏ macro VBA"
     log(f"Tìm thấy {total} file Office trên "
         f"{', '.join(_display_path(r) for r in roots)} ({mode}). "
-        "File đã sạch vẫn được sao lưu vào backup, nhưng không dọn/ghi lại tại chỗ.")
+        + ("File đã sạch vẫn được sao lưu vào backup, nhưng không dọn/ghi lại tại chỗ."
+           if backup_clean else
+           "File đã sạch được bỏ qua (không copy/ghi lại) — bật 'Sao lưu cả file đã sạch' nếu cần."))
     if journal_path:
         log(f"[NHẬT KÝ] {_display_path(journal_path)} "
             f"— nếu tool chết giữa chừng: --restore \"{_display_path(journal_path)}\"")
@@ -1879,6 +1973,8 @@ def quarantine_convert(roots, *, backup_root, dry_run=False, excludes=(),
             plan["skip_reason"] = "trùng đích với file sẽ được chuyển, bản cũ giữ ở *.replaced"
 
     stopped = False
+    dup_skipped: list[dict] = []
+    clean_skipped = 0
     for plan in already_clean:
         if cancel and cancel():
             stopped = True
@@ -1890,7 +1986,16 @@ def quarantine_convert(roots, *, backup_root, dry_run=False, excludes=(),
                 "src": _display_path(plan["src"]), "backup": "", "dst": "",
                 "status": "already-clean", "removed": "", "error": "",
             })
-            log(f"[BỎ QUA] {plan['src'].name}: {plan['skip_reason']}.")
+            dup_skipped.append(plan)
+            continue
+        if not backup_clean:
+            # Mặc định không copy file đã sạch: quét cả ổ có hàng trăm .docx
+            # không có gì để dọn, copy hết vừa lâu vừa không giúp hoàn tác gì.
+            results.append({
+                "src": _display_path(plan["src"]), "backup": "", "dst": "",
+                "status": "already-clean", "removed": "", "error": "",
+            })
+            clean_skipped += 1
             continue
         if dry_run:
             results.append({
@@ -1901,7 +2006,7 @@ def quarantine_convert(roots, *, backup_root, dry_run=False, excludes=(),
             log(f"[CHẠY THỬ SAO LƯU] {_display_path(plan['src'])} → backup: "
                 f"{_display_path(plan['backup'])} (đã sạch, không dọn/ghi lại)")
             continue
-        # File sạch theo chế độ đang chạy: vẫn copy vào backup theo yêu cầu
+        # File sạch theo chế độ đang chạy: copy vào backup theo yêu cầu
         # "backup toàn bộ file Office", nhưng KHÔNG convert, KHÔNG thay file gốc.
         try:
             plan["backup"].parent.mkdir(parents=True, exist_ok=True)
@@ -1924,6 +2029,17 @@ def quarantine_convert(roots, *, backup_root, dry_run=False, excludes=(),
                 "error": f"{type(exc).__name__}: {exc}",
             })
             log(f"[LỖI SAO LƯU] {plan['src'].name}: {exc}")
+
+    # Gộp 2 loại "bỏ qua" thành một dòng: quét cả ổ có thể có hàng trăm file,
+    # mỗi file một dòng thì log không đọc được.
+    if clean_skipped:
+        log(f"[ĐÃ SẠCH] {clean_skipped} file không có gì để dọn — bỏ qua "
+            "(không copy, không ghi lại).")
+    if dup_skipped:
+        names = ", ".join(p["src"].name for p in dup_skipped[:3])
+        more = f" … (+{len(dup_skipped) - 3})" if len(dup_skipped) > 3 else ""
+        log(f"[BỎ QUA] {len(dup_skipped)} file trùng đích với file sẽ được chuyển — "
+            f"bản cũ giữ ở *.replaced trong backup. Ví dụ: {names}{more}")
 
     # Preflight: đích trùng một bản gốc SẼ bị thay thì hợp lệ, trùng file khác thì không.
     # .docm/.xlsm và .docx/.xlsx sạch cùng tên trả về MỘT đích. File sạch có
@@ -1993,16 +2109,32 @@ def quarantine_convert(roots, *, backup_root, dry_run=False, excludes=(),
                 str(plan["return"]), str(plan["tmp"]), max_uncompressed_mb, deep)
 
     def handle(plan: dict, outcome: dict, index: int) -> None:
-        if outcome["status"] == "ok":
+        status = outcome["status"]
+        if status == "ok":
+            if outcome.get("backup_warn"):
+                _journal_write(journal_path, "backup_failed", plan)
             _journal_write(journal_path, "replace", plan)
             _journal_write(journal_path, "done", plan)
             summary["ok"] += 1
+            bnote = ""
+            src_note = f"(bản gốc ở {_display_path(plan['backup'])})"
+            if outcome.get("backup_warn"):
+                # AV xóa file .docm vừa copy: vẫn dọn được, chỉ mất bản sao lưu.
+                summary["backup_failed"] += 1
+                src_note = "(bản gốc KHÔNG còn bản sao lưu)"
+                hint = (_AV_COPY_HINT if _office_ext(plan["src"]) in
+                        (".docm", ".xlsm") else "kiểm tra dung lượng/quyền ghi")
+                bnote = (f" — không lưu được bản sao lưu ({outcome['backup_warn']}; "
+                         f"{hint})")
             log(f"[OK] {plan['src'].name} → {_display_path(plan['return'])} "
-                f"(bản gốc ở {_display_path(plan['backup'])})")
+                f"{src_note}{bnote}")
             if outcome.get("warn"):
                 # Đây là lỗi không xóa được bản gốc, KHÔNG phải đã khôi phục.
                 summary["warnings"] += 1
                 log(f"[CẢNH BÁO] {outcome['warn']} — bản gốc vẫn ở backup")
+        elif status == "unsupported":
+            summary["unsupported"] += 1
+            log(f"[BỎ QUA] {plan['src'].name}: {outcome['error']} — giữ nguyên file gốc.")
         else:
             summary["error"] += 1
             log(f"[LỖI] {plan['src'].name}: {outcome['error']} — bản gốc không bị đụng vào")
@@ -2112,8 +2244,11 @@ def build_parser() -> argparse.ArgumentParser:
     bulk.add_argument("--scan-drive", action="append", default=[],
                       help="Ổ đĩa cần quét, có thể lặp lại (VD: D:). Dùng với --backup-root.")
     bulk.add_argument("--backup-root", type=Path,
-                      help="Luồng cách ly: dời bản gốc vào đây, dọn, rồi trả file sạch "
+                      help="Luồng cách ly: COPY bản gốc vào đây, dọn, rồi trả file sạch "
                            "về đúng chỗ. Dùng với --scan-drive hoặc --scan-root.")
+    bulk.add_argument("--backup-clean", action="store_true",
+                      help="Luồng cách ly: copy cả file đã sạch vào backup "
+                           "(mặc định bỏ qua để chạy nhanh).")
     bulk.add_argument("--restore", type=Path, metavar="NHAT_KY",
                       help="Khôi phục bản gốc từ nhật ký JSONL nếu lần chạy trước bị ngắt.")
     return p
@@ -2129,7 +2264,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"LỖI: {exc}", file=sys.stderr)
             return 2
         print(f"\nKhôi phục: {result['restored']}/{result['moves']} file "
-              f"| chưa xử lý được: {result['unresolved']}")
+              f"| chưa xử lý được: {result['unresolved']}"
+              + (f" | không có bản sao lưu: {result['no_backup']}"
+                 if result.get("no_backup") else ""))
         return 1 if result["unresolved"] else 0
 
     if args.output and args.output_dir:
@@ -2186,6 +2323,7 @@ def main(argv: list[str] | None = None) -> int:
                 deep=args.deep,
                 on_log=print,
                 include_onedrive=args.include_onedrive,
+                backup_clean=args.backup_clean,
             )
         except ConversionError as exc:
             print(f"LỖI: {exc}", file=sys.stderr)
@@ -2197,12 +2335,20 @@ def main(argv: list[str] | None = None) -> int:
         if summary.get("warnings"):
             print(f"Cảnh báo: {summary['warnings']} file không xóa được bản gốc "
                   "(bản gốc vẫn ở thư mục backup).")
+        if summary.get("backup_failed"):
+            print(f"Cảnh báo: {summary['backup_failed']} file đã dọn nhưng KHÔNG lưu được "
+                  "bản sao lưu (thường do AV xóa file .docm vừa copy).")
         if summary["unsupported"]:
-            print(f"Bỏ qua: {summary['unsupported']} file định dạng chưa hỗ trợ "
-                  "(xem báo cáo CSV nếu có).")
+            print(f"Bỏ qua: {summary['unsupported']} file không phải OOXML / định dạng "
+                  "chưa hỗ trợ (giữ nguyên, xem báo cáo CSV nếu có).")
         if summary.get("already_clean"):
-            print(f"Đã sạch: {summary['already_clean']} file "
-                  "— đã sao lưu vào backup, không dọn/ghi lại tại chỗ.")
+            print(f"Đã sạch: {summary['already_clean']} file — không cần dọn"
+                  + (", đã sao lưu vào backup." if summary.get("backup_clean")
+                     else ", bỏ qua (không copy)."))
+        if summary["dry_run"]:
+            planned = sum(1 for r in summary["results"] if r.get("status") == "dry-run")
+            print(f"Sẽ dọn: {planned} file (chạy thật sẽ COPY vào backup, dọn rồi "
+                  "thay tại chỗ).")
         if summary.get("cloud_only"):
             print(f"Cloud-only: {summary['cloud_only']} file — chạy thử không tải về; "
                   "chạy thật cần mạng và đồng bộ không tạm dừng.")

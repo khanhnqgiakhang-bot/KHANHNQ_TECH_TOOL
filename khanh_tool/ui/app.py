@@ -315,6 +315,7 @@ class TechTool(
         self._docx_q_dry_var  = tk.BooleanVar(value=True)
         self._docx_q_deep_var = tk.BooleanVar(value=False)
         self._docx_q_force_var = tk.BooleanVar(value=False)
+        self._docx_q_backup_clean_var = tk.BooleanVar(value=False)
         self._docx_q_undo_done_var = tk.BooleanVar(value=False)
         self._docx_last_journal: str = ""
 
