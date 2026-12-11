@@ -88,6 +88,9 @@ _LOG_MAX_LINES = 5_000
 class BackupMixin:
     """Mixin — methods được inject vào TechTool thông qua đa kế thừa."""
 
+    # Số mục copy song song (mỗi robocopy đã /MT:8 nội bộ). Dùng chung cho Khôi phục.
+    MAX_WORKERS = 3
+
     def _build_backup_tab(self, tab, bot=None):
         f, bot = self._scrollable(tab, bot)
         px = self._px
@@ -649,7 +652,7 @@ class BackupMixin:
     # ── VSS Backup (v5.17) ───────────────────────────────────────
 
     def _vss_backup(self, src_drive: str, backup_dest: Path,
-                    log_w: tk.Text) -> bool:
+                    log_w: tk.Text, items: list | None = None) -> bool:
         """
         [BAK v5.17] Backup qua Volume Shadow Copy Service (VSS).
         Giải quyết vấn đề file bị khóa (Chrome, Outlook .ost, NTUSER.DAT).
@@ -657,7 +660,7 @@ class BackupMixin:
 
         Cơ chế:
           1. Tạo VSS shadow copy của src_drive (khoảng 100ms freeze I/O)
-          2. Robocopy từ shadow path \\\\?\\GLOBALROOT\\Device\\HarddiskVolumeShadowCopyX
+          2. Robocopy từng mục đã chọn từ shadow path → backup_dest/<key>
           3. Xóa shadow copy sau khi hoàn tất
 
         Yêu cầu: Admin + VSS service đang chạy (Volume Shadow Copy).
@@ -702,37 +705,55 @@ Write-Output "SHADOW_PATH=$shadowPath"
         self.log(log_w, f"  ✅ Shadow: {shadow_path}")
         self.log(log_w, "📦 Robocopy từ shadow path …")
 
-        # Robocopy từ shadow → backup_dest (không bị lock)
-        shadow_users = shadow_path.rstrip("\\") + "\\Users"
-        cmd = [
-            "robocopy",
-            shadow_users, str(backup_dest),
-            "/E", "/COPYALL", "/MT:8", "/R:1", "/W:2",
-            "/NFL", "/NDL", "/NP", "/UNICODE",
-        ]
+        # Copy từng mục đã chọn từ shadow → backup_dest/<key> (cùng bố cục với
+        # backup thường, để tab Khôi phục đọc được).
+        # Robocopy không đọc được \\?\GLOBALROOT\... trực tiếp (rc=16) →
+        # mount shadow qua symlink thư mục (cần dấu \ cuối ở target).
+        link = Path(tempfile.gettempdir()) / f"KhanhTool_VSS_{shadow_id.strip('{}')[:8] or os.getpid()}"
+        ok = True
         try:
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, encoding="utf-8", errors="replace",
-                creationflags=CREATE_NO_WINDOW,
-            )
-            for raw in proc.stdout:
-                line = raw.rstrip()
-                if not line:
+            if link.exists() or link.is_symlink():
+                os.rmdir(link)
+            os.symlink(shadow_path.rstrip("\\") + "\\", link, target_is_directory=True)
+            shadow_root = str(link)
+            n_items = 0
+            for it in (items or []):
+                src = Path(it.src)
+                if src.drive.upper() != src_drive.upper():
+                    self.log(log_w, f"  ⏭ {it.key}: khác ổ {src_drive} — bỏ qua")
                     continue
-                low = line.lower()
-                if any(t in low for t in ("error", "denied", "new file", "retry")):
-                    self.log(log_w, f"  robo> {line}")
-            proc.wait(timeout=7200)
-            rc_r = proc.returncode
-            ok   = rc_r is not None and rc_r < 8
-            self.log(log_w,
-                f"  {'✅' if ok else '❌'} Robocopy VSS rc={rc_r}")
+                rel = str(src)[len(src.anchor):]
+                shadow_src = Path(shadow_root + "\\" + rel)
+                n_items += 1
+                if it.kind == "file" or src.is_file():
+                    dst_dir = backup_dest / it.key
+                    dst_dir.mkdir(parents=True, exist_ok=True)
+                    try:
+                        shutil.copy2(shadow_src, dst_dir / src.name)
+                        self.log(log_w, f"  ✅ {it.key}")
+                    except OSError as e:
+                        if src.exists():
+                            ok = False
+                            self.log(log_w, f"  ❌ {it.key}: {e}")
+                    continue
+                if not src.exists():
+                    self.log(log_w, f"  ⏭ {it.key}: không tồn tại")
+                    continue
+                self.log(log_w, f"  📦 {it.key} …")
+                if not self._robocopy_dir(shadow_src, backup_dest / it.key, log_w):
+                    ok = False
+            if n_items == 0:
+                self.log(log_w, "  ⚠ Không có mục nào trên ổ này để backup.")
+                ok = False
         except Exception as e:
             self.log(log_w, f"  ❌ Robocopy VSS exception: {e}")
             ok = False
         finally:
+            try:
+                if link.is_symlink():
+                    os.rmdir(link)   # chỉ gỡ symlink, không đụng dữ liệu
+            except OSError:
+                pass
             # Luôn xóa shadow copy sau khi xong để không chiếm dung lượng
             if shadow_id:
                 ps_del = (
@@ -861,7 +882,9 @@ Write-Output "SHADOW_PATH=$shadowPath"
         """
         Copy một thư mục bằng Robocopy với cờ:
           /E      — bao gồm subdirs rỗng
-          /COPYALL— giữ nguyên attributes, timestamps, security
+          /COPY:DAT /DCOPY:DAT — data, attributes, timestamps (không copy ACL:
+                    /COPYALL cần quyền "Manage Auditing" và mang SID máy cũ)
+          /XJ     — bỏ qua junction (tránh vòng lặp AppData)
           /R:3    — retry 3 lần khi file bị lock
           /W:5    — chờ 5 giây giữa mỗi retry
           /MT:8   — 8 luồng I/O song song
@@ -873,7 +896,7 @@ Write-Output "SHADOW_PATH=$shadowPath"
         cmd = [
             "robocopy",
             str(src), str(dst),
-            "/E", "/COPYALL",
+            "/E", "/COPY:DAT", "/DCOPY:DAT", "/XJ",
             "/R:3", "/W:5",
             "/MT:8",
             "/NFL", "/NDL", "/NP",
@@ -1044,7 +1067,6 @@ Write-Output "SHADOW_PATH=$shadowPath"
 
     # ── Main backup entry point ───────────────────────────────────
 
-    @with_restore_point("KhanhTool: Backup Data")
     def _run_backup(self):
         """
         UI entry point (nút SAO LƯU).
@@ -1068,12 +1090,51 @@ Write-Output "SHADOW_PATH=$shadowPath"
         name = (self._sanitize(self.backup_name_var.get().strip()) or
                 f"Backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
         backup_root = Path(dest) / name
+        err = self._bak_dest_conflict(
+            backup_root, [it for it in self.items_source if it.key in sel])
+        if err:
+            messagebox.showwarning("Nơi lưu không hợp lệ", err); return
 
         threading.Thread(
             target=self._start_backup,
             args=(backup_root, sel),
             daemon=True,
         ).start()
+
+    @staticmethod
+    def _bak_dest_conflict(backup_root: Path, items: list) -> str:
+        """Trả về thông báo lỗi nếu nơi lưu nằm trong 1 thư mục nguồn (copy đệ quy vào chính nó)."""
+        try:
+            dst = Path(os.path.abspath(backup_root))
+        except Exception:
+            return ""
+        for it in items:
+            src = Path(os.path.abspath(it.src))
+            if dst == src or src in dst.parents:
+                return (f"Nơi lưu backup nằm bên trong mục [{it.key}]:\n{src}\n\n"
+                        "Backup sẽ tự copy vào chính nó. Hãy chọn ổ/thư mục khác "
+                        "(nên dùng ổ D:, USB hoặc ổ ngoài).")
+        return ""
+
+    def _write_source_info(self, backup_root: Path, items: list) -> None:
+        """Ghi _source.json (user/máy nguồn) để tab Khôi phục ánh xạ user chính xác."""
+        user = ""
+        for it in items:
+            parts = Path(it.src).parts
+            low = [p.lower() for p in parts]
+            if "users" in low and low.index("users") + 1 < len(parts):
+                user = parts[low.index("users") + 1]
+                break
+        try:
+            (backup_root / "_source.json").write_text(json.dumps({
+                "source_user": user,
+                "computer": os.environ.get("COMPUTERNAME", ""),
+                "created_at": datetime.now().isoformat(timespec="seconds"),
+                "items": [it.key for it in items],
+                "tool_version": APP_VERSION,
+            }, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError:
+            pass
 
     def _run_vss_backup(self):
         """
@@ -1096,9 +1157,17 @@ Write-Output "SHADOW_PATH=$shadowPath"
                         else os.environ.get("USERPROFILE", "C:\\Users\\Default"))
         src_drive = src_home.drive or "C:"
 
+        sel = [k for k, v in self.check_vars.items() if v.get()]
+        items = [it for it in self.items_source if it.key in sel]
+        if not items:
+            messagebox.showwarning("Lỗi", "Chưa chọn mục nào!"); return
+
         name = (self._sanitize(self.backup_name_var.get().strip()) or
                 f"VSS_Backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
         backup_root = Path(dest) / name
+        err = self._bak_dest_conflict(backup_root, items)
+        if err:
+            messagebox.showwarning("Nơi lưu không hợp lệ", err); return
 
         if not messagebox.askyesno(
             "Xác nhận VSS Backup",
@@ -1114,13 +1183,10 @@ Write-Output "SHADOW_PATH=$shadowPath"
 
         def task():
             backup_root.mkdir(parents=True, exist_ok=True)
-            ok = self._vss_backup(src_drive, backup_root, log_w)
+            ok = self._vss_backup(src_drive, backup_root, log_w, items)
             if ok:
-                # Verify spot-check sau VSS backup
-                self.log(log_w, "━" * 50)
-                self._verify_backup_sample(
-                    Path(src_drive + "\\Users"), backup_root,
-                    log_w, sample_pct=0.03)
+                self._write_source_info(backup_root, items)
+                self._build_manifest(backup_root, log_w)
                 self.log(log_w, "✅ VSS Backup hoàn tất!")
                 log_event(f"VSS backup OK: {backup_root}", "INFO")
                 session_record("backup", "VSS Backup hoàn tất",
@@ -1211,6 +1277,8 @@ Write-Output "SHADOW_PATH=$shadowPath"
         self.log(log_w, "━" * 50)
         self.log(log_w, f"🏁 Copy xong: ✅ OK={ok}  ❌ FAIL={fail}  ⏭ SKIP={sk}")
 
+        self._write_source_info(backup_root, items_todo)
+
         # ── Bước 4: Manifest SHA-256 ─────────────────────────────
         self.log(log_w, "━" * 50)
         self.log(log_w, "🔏 [4/5] Tạo manifest.json …")
@@ -1221,12 +1289,12 @@ Write-Output "SHADOW_PATH=$shadowPath"
         self.log(log_w, "🔍 [5/6] Verify CRC32 spot-check (5% sample) …")
         # Chỉ verify các item thư mục để tránh verify file đơn quá nhỏ
         src_dirs = [
-            it.src for it in self.items_source
+            (it.src, it.key) for it in self.items_source
             if it.key in sel and Path(it.src).is_dir()
         ]
         v_ok = v_fail = 0
-        for src_dir in src_dirs[:3]:   # tối đa 3 thư mục lớn để không chậm
-            dst_dir = backup_root / Path(src_dir).name
+        for src_dir, key in src_dirs[:3]:   # tối đa 3 thư mục lớn để không chậm
+            dst_dir = backup_root / key
             if dst_dir.exists():
                 ok_c, fail_c = self._verify_backup_sample(
                     Path(src_dir), dst_dir, log_w, sample_pct=0.05)
@@ -1250,19 +1318,18 @@ Write-Output "SHADOW_PATH=$shadowPath"
         # ── Reset thanh tiến trình ───────────────────────────────
         self._set_prog(self.prog_bak_var, self.prog_bak_lbl, 0, 1, "")
 
+        try:
+            size_str = fmt_size(get_dir_size(backup_root, use_cache=False))
+        except Exception:
+            size_str = "N/A"
+
         # [SESSION v5.17] Ghi sự kiện bàn giao
         session_record(
             "backup",
             f"Backup dữ liệu: {', '.join(sel)}",
             "success" if fail == 0 else "warning",
-            f"OK={ok} FAIL={fail} SKIP={sk} | {size_str if 'size_str' in dir() else ''}"
+            f"OK={ok} FAIL={fail} SKIP={sk} | {size_str}"
         )
-
-        # ── Thông báo UI (phải qua root.after) ──────────────────
-        try:
-            size_str = fmt_size(get_dir_size(backup_root))
-        except Exception:
-            size_str = "N/A"
 
         self.root.after(0, lambda: messagebox.showinfo(
             "Sao lưu hoàn tất ✅",
@@ -1283,7 +1350,9 @@ Write-Output "SHADOW_PATH=$shadowPath"
 
         Flags giải thích:
           /E        — bao gồm tất cả subdirectories, kể cả rỗng
-          /COPYALL  — giữ nguyên attributes, timestamps, DACL, SACL, owner
+          /COPY:DAT — data, attributes, timestamps; ACL kế thừa từ thư mục đích
+                      (ACL/owner của máy cũ chứa SID lạ → user mới mất quyền)
+          /XO       — bỏ qua file đích MỚI HƠN backup (không mất chỉnh sửa mới)
           /DCOPY:DAT— copy Data, Attributes, Timestamps của THƯ MỤC
                       (không chỉ file) → giữ ngày tháng folder gốc
           /MT:16    — 16 luồng I/O song song (tối ưu cho restore nhanh)
@@ -1302,8 +1371,9 @@ Write-Output "SHADOW_PATH=$shadowPath"
             "robocopy",
             str(src), str(dst),
             "/E",
-            "/COPYALL",
-            "/DCOPY:DAT",   # [NEW] giữ timestamp thư mục
+            "/COPY:DAT",    # không copy ACL — file kế thừa quyền thư mục đích
+            "/DCOPY:DAT",   # giữ timestamp thư mục
+            "/XO",          # không ghi đè file trên máy đích mới hơn bản backup
             "/MT:16",
             "/R:1", "/W:2",
             "/IT",
@@ -1367,6 +1437,14 @@ Write-Output "SHADOW_PATH=$shadowPath"
           3. Đọc key 'backup_user' từ _backup_report.txt
         Trả về None nếu không xác định được.
         """
+        # Cách 0: _source.json (ghi từ v5.17.8)
+        try:
+            info = json.loads((backup_root / "_source.json").read_text(encoding="utf-8"))
+            if info.get("source_user"):
+                return str(info["source_user"])
+        except (OSError, ValueError):
+            pass
+
         # Cách 1: manifest.json
         manifest_path = backup_root / "manifest.json"
         if manifest_path.exists():
@@ -1395,6 +1473,8 @@ Write-Output "SHADOW_PATH=$shadowPath"
         name = backup_root.name
         # Strip date/timestamp suffix (e.g. "Admin_20260101_1200" → "Admin")
         clean = re.sub(r'[_\-]\d{6,}.*$', '', name).strip()
+        if clean.lower() in ("backup", "vss_backup"):   # tên mặc định, không phải user
+            return None
         if clean and clean not in IGNORE_USERS:
             return clean
 
@@ -1415,7 +1495,7 @@ Write-Output "SHADOW_PATH=$shadowPath"
                 f"Phát hiện backup từ user:  『{backup_user}』\n"
                 f"User hiện tại:             『{current_user}』\n\n"
                 f"Tự động khôi phục vào:\n"
-                f"  C:\\Users\\{current_user}\\...\n\n"
+                f"  {sys_drive()}Users\\{current_user}\\...\n\n"
                 f"Tiếp tục với ánh xạ này?",
             )
             evt.set()
@@ -1437,7 +1517,8 @@ Write-Output "SHADOW_PATH=$shadowPath"
             old_prefix = str(sys_drive() / "Users" / backup_user)
             new_prefix = str(sys_drive() / "Users" / target_user)
             if old_prefix.lower() in src_str.lower():
-                new_src = Path(src_str.replace(old_prefix, new_prefix))
+                i0 = src_str.lower().index(old_prefix.lower())
+                new_src = Path(src_str[:i0] + new_prefix + src_str[i0 + len(old_prefix):])
                 # Tạo Item mới với src đã remap
                 new_it = Item(it.key, new_src, it.procs, it.kind)
                 self.log(log_w,
@@ -1667,7 +1748,11 @@ Write-Host "ERRORS=$errors"
         Lưu ý bảo mật: chỉ import .reg nằm trong backup_root — không
         cho phép path traversal. Hỏi xác nhận trước khi import.
         """
-        reg_files = list(backup_root.rglob("*.reg"))
+        # Chỉ file .reg ở gốc backup hoặc trong Registry/ — KHÔNG lấy .reg nằm
+        # trong dữ liệu người dùng (Desktop/Documents/Downloads…): đó là file
+        # cá nhân, import tự động có thể phá hệ thống.
+        reg_files = sorted(backup_root.glob("*.reg")) + \
+            sorted((backup_root / "Registry").rglob("*.reg"))
         if not reg_files:
             return 0, 0
 
@@ -1741,31 +1826,26 @@ Write-Host "ERRORS=$errors"
     def _rst_fix_permissions(self, target_path: Path,
                               log_w: tk.Text) -> bool:
         """
-        Cấp Full Control cho user hiện tại trên toàn bộ cây thư mục
-        vừa khôi phục, dùng icacls:
+        Đưa quyền của thư mục vừa khôi phục về kế thừa từ thư mục cha
+        (profile của user đích), dùng icacls:
 
-          icacls <path> /grant %USERNAME%:(OI)(CI)F /T /C /Q
+          icacls <path> /reset /T /C /Q
 
+        Không cấp quyền cho tài khoản đang chạy tool (thường là tài khoản KTV).
         Flags:
-          (OI)(CI)F — Object Inherit + Container Inherit, Full Control
+          /reset    — thay ACL tường minh bằng ACL kế thừa
           /T        — áp dụng đệ quy toàn bộ cây
           /C        — tiếp tục dù gặp lỗi (không dừng giữa chừng)
           /Q        — quiet mode
 
         Không raise exception — chỉ log và trả về bool.
         """
-        username = os.environ.get("USERNAME", "")
-        if not username:
-            self.log(log_w, "⚠ Không xác định được USERNAME — bỏ qua icacls")
-            return False
-
-        self.log(log_w, f"🔐 Fix permissions: icacls → {username} Full Control …")
+        self.log(log_w, f"🔐 Reset quyền về kế thừa: {target_path.name} …")
         try:
             result = subprocess.run(
                 [
                     "icacls", str(target_path),
-                    "/grant", f"{username}:(OI)(CI)F",
-                    "/T", "/C", "/Q",
+                    "/reset", "/T", "/C", "/Q",
                 ],
                 capture_output=True,
                 text=True,
@@ -2209,8 +2289,8 @@ Write-Host "ERRORS=$errors"
 
     # ── UI entry point ────────────────────────────────────────────
 
-    @with_restore_point("KhanhTool: Restore Data")
     def _run_restore(self):
+        # Điểm khôi phục được tạo trong worker (_start_restore) để không treo UI.
         if not self.items_target:
             messagebox.showwarning("Lỗi", "Chưa chọn Target UserHome!"); return
         src_dir = self.restore_path_var.get().strip()

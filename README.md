@@ -2,7 +2,7 @@
 
 Bộ công cụ hỗ trợ kỹ thuật viên Windows: sao lưu/khôi phục dữ liệu, tối ưu, sửa lỗi hệ thống, cài phần mềm hàng loạt và bàn giao máy — tất cả trong một ứng dụng desktop Tkinter, giao diện tối kiểu GitHub Dark.
 
-- **Phiên bản:** `v5.17.6-stable`
+- **Phiên bản:** `v5.18.0-stable`
 - **Nền tảng:** Windows 10 / 11 (64-bit), chạy với quyền Administrator
 - **Ngôn ngữ:** Python 3.9+ — chỉ dùng thư viện chuẩn, không cần `pip install` để chạy
 - **Giấy phép:** [MIT](LICENSE) — dùng lại, sửa đổi, phân phối tự do
@@ -35,7 +35,7 @@ Bộ công cụ hỗ trợ kỹ thuật viên Windows: sao lưu/khôi phục d�
 | Tab | Nội dung |
 |---|---|
 | **Phần mềm** | Danh mục phần mềm (winget/Ninite/tải trực tiếp), cài hàng loạt, cài thông minh, cập nhật tất cả, xem phần mềm đã cài |
-| **Office** | Thiết lập Word chuẩn Việt Nam, bảo mật & hiệu năng, sửa lỗi & bảo trì, quản lý Add-ins, tiện ích Outlook/Excel; **dọn macro Office** (`.docm → .docx`, `.xlsm → .xlsx`) an toàn, không mở file bằng Word/Excel |
+| **Office** | Thiết lập Word chuẩn Việt Nam, bảo mật & hiệu năng, sửa lỗi & bảo trì, quản lý Add-ins, tiện ích Outlook/Excel; **dọn macro Office** (`.docm → .docx`, `.xlsm → .xlsx`) an toàn, không mở file bằng Word/Excel, kèm cách ly/hoàn tác và kiểm tra Defender khi AV báo virus |
 
 ### KHÁC
 | Tab | Nội dung |
@@ -65,15 +65,25 @@ Mục **🗄 Cách ly & dọn tại chỗ** xử lý ngay trên thư mục gốc
 
 | Việc | Chi tiết |
 |---|---|
-| Quy trình | COPY bản gốc vào **Backup** → dọn ra file tạm → `os.replace` → chỉ xóa bản gốc sau khi file sạch đã nằm đúng chỗ |
+| Quy trình | Dọn bản gốc ra file tạm → COPY bản gốc vào **Backup** → `os.replace` → chỉ xóa bản gốc sau khi file sạch đã nằm đúng chỗ |
 | Kết quả | `.docm → .docx` (`.xlsm → .xlsx`) ngay tại vị trí cũ; file gốc giữ nguyên trong Backup theo cấu trúc ổ/đường dẫn |
 | **Chạy thử** (mặc định bật) | Chỉ lập kế hoạch và báo số file, **không đụng** file nào |
 | **Ghi đè đích đã có** | Chỉ cần khi đích tồn tại nhưng không nằm trong lần quét; bản cũ luôn được giữ trong Backup (`*.replaced`) trước khi thay |
-| Nhật ký | `<Backup>\.journal\quarantine-<pid>-<thời gian>.jsonl`, ghi từng bước copy/replace/done |
+| **Sao lưu cả file đã sạch** | Mặc định **tắt**: file `.docx/.xlsx` không có gì để dọn thì bỏ qua luôn (quét cả ổ nhanh hơn nhiều). Bật nếu muốn backup cả những file này |
+| File không phải OOXML | `.doc/.xls` đổi đuôi, ZIP hỏng → báo **Bỏ qua** (không tính là lỗi), giữ nguyên file |
+| Nhật ký | `<Backup>\.journal\quarantine-<pid>-<thời gian>.jsonl`, ghi từng bước copy/replace/done; nút **📂 Mở nhật ký** mở thẳng thư mục này |
 | Khôi phục | Chọn file `.jsonl` → trả bản gốc về chỗ cũ. File đang có tại chỗ **không bị đè** (không bao giờ mất dữ liệu) |
 | Hoàn tác toàn bộ | Bật **Gồm cả file đã dọn xong** để lấy lại cả những file đã chuyển thành công |
 
 Mất điện/đóng app giữa chừng: bản gốc vẫn nằm trong Backup, chạy lại **↩ Khôi phục từ nhật ký** là xong. File `.docx` sạch vẫn được giữ lại sau khi hoàn tác — xóa tay nếu không cần.
+
+### Khi phần mềm diệt virus báo virus (.docm)
+
+File `.docm` nhiễm macro thật gần như chắc chắn bị Defender/AV phát hiện — đây là dấu hiệu **tool đang làm đúng việc**, không phải tool hỏng:
+
+- Bản `.docx` đầu ra **không còn VBA**, nên AV không báo nữa. File bị báo là bản `.docm` **gốc**.
+- AV có thể xóa ngay bản sao `.docm` vừa copy vào Backup (copy báo `OSError … Invalid argument`). Tool vẫn dọn xong file gốc, chỉ **không giữ được bản sao lưu** — số file này được cảnh báo riêng, **không** tính vào ô *Lỗi*.
+- Nút **🛡 Kiểm tra Defender** xem trạng thái bảo vệ và danh sách mối đe dọa gần đây (tên + file bị bắt). **➕ Loại trừ Backup** / **➖ Bỏ loại trừ** thêm/bỏ thư mục Backup khỏi danh sách quét của Defender — chỉ dùng khi bạn tin thư mục đó và cần giữ bản gốc để hoàn tác.
 
 ## Chạy từ mã nguồn
 

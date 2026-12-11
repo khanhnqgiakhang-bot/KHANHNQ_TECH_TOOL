@@ -34,6 +34,7 @@ from khanh_tool.features.optimize  import OptimizeMixin
 from khanh_tool.features.repair_mixin import RepairMixin
 from khanh_tool.features.install   import InstallMixin
 from khanh_tool.features.sysinfo   import SysInfoMixin
+from khanh_tool.features.dashboard import DashboardMixin
 from khanh_tool.features.checklist import ChecklistMixin
 from khanh_tool.features.handover  import HandoverMixin
 from khanh_tool.features.office    import OfficeMixin
@@ -52,7 +53,7 @@ from khanh_tool.ui.widgets_lib.factory import (
 
 
 class TechTool(
-    BackupMixin, RestoreMixin, OptimizeMixin, RepairMixin,
+    DashboardMixin, BackupMixin, RestoreMixin, OptimizeMixin, RepairMixin,
     InstallMixin, SysInfoMixin, ChecklistMixin, HandoverMixin,
     OfficeMixin, BsodMixin, PrinterMixin, ConfigMixin,
     NetworkMixin, DriversMixin, WifiMixin, DocxConvertMixin,
@@ -204,7 +205,6 @@ class TechTool(
 
         # Install
         self._winget_status_var = tk.StringVar(value="winget: ?")
-        self._ninite_net_var    = tk.StringVar(value="Ninite: ?")
         self._inst_sel_count    = tk.StringVar(value="0 app da chon")
         self._inst_search_var   = tk.StringVar()
         self._inst_filter_val   = "all"
@@ -315,6 +315,7 @@ class TechTool(
         self._docx_q_dry_var  = tk.BooleanVar(value=True)
         self._docx_q_deep_var = tk.BooleanVar(value=False)
         self._docx_q_force_var = tk.BooleanVar(value=False)
+        self._docx_q_backup_clean_var = tk.BooleanVar(value=False)
         self._docx_q_undo_done_var = tk.BooleanVar(value=False)
         self._docx_last_journal: str = ""
 
@@ -472,6 +473,9 @@ class TechTool(
         self._active_key     = ""
 
         NAV_GROUPS = [
+            ("TỔNG QUAN", [
+                ("Dashboard",   "dashboard", self._build_dashboard_tab),
+            ]),
             ("DỮ LIỆU", [
                 ("Sao lưu",     "backup",   self._build_backup_tab),
                 ("Khôi phục",   "restore",  self._build_restore_tab),

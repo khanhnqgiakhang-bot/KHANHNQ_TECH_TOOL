@@ -87,246 +87,183 @@ class RepairMixin:
 
     def _build_repair_tab(self, tab, bot=None):
         """
-        Tab 🔧 SỬA WINDOWS — bố cục 2 cột 50/50:
-          Trái : 🛡 BẢO TRÌ HỆ THỐNG  (log màu tím #c084fc)
-          Phải : 🌐 TỐI ƯU MẠNG        (log màu xanh #60a5fa)
+        Tab 🔧 SỬA WINDOWS — kiểu danh sách / chi tiết:
+          thanh tab ở trên; trái là danh sách mục chia theo nhóm,
+          phải là mô tả + nút thao tác của mục đang chọn, nhật ký chung bên dưới.
+        Dọn rác / dịch vụ / hồ sơ hiệu năng nằm ở tab Tối ưu, không lặp lại ở đây.
         """
         px = self._px
-        outer, bot = self._scrollable(tab, bot)
+        f, bot = self._scrollable(tab, bot)
+        sys_btns: list = []
+        net_btns: list = []
 
-        # ── Hai cột chính ────────────────────────────────────────
-        cols = tk.Frame(outer, bg=C["panel"])
-        cols.pack(fill=tk.BOTH, expand=True, padx=px(6), pady=px(4))
-        cols.columnconfigure(0, weight=1)
-        cols.columnconfigure(1, weight=1)
+        # ── Mô tả các mục: tab -> [(nhóm, [(tiêu đề, mô tả, hàm dựng nút, nhãn), ...])]
+        def B(text, cmd, lst, accent=False, color=None):
+            def make(r):
+                b = self._btn(r, text, cmd, accent=accent)
+                if color:
+                    try: b.configure(bg=C[color], fg="#000000" if color == "warning" else "#ffffff")
+                    except Exception: pass
+                lst.append(b)
+            return make
 
-        # ════════════════════════════════════════════════════════
-        # CỘT TRÁI — 🛡 BẢO TRÌ HỆ THỐNG
-        # ════════════════════════════════════════════════════════
-        lf_sys = tk.LabelFrame(
-            cols, text="  🛡 BẢO TRÌ HỆ THỐNG  ",
-            bg=C["panel"], fg="#c084fc",
-            font=self._flb,
-            bd=2, relief=tk.GROOVE,
-            labelanchor="n",
-        )
-        lf_sys.grid(row=0, column=0, sticky="nsew",
-                    padx=(px(4), px(3)), pady=px(4))
+        def entry(label, var, browse=False, width=26):
+            def make(r):
+                self._label(r, label)
+                self._entry(r, var, width=width)
+                if browse:
+                    self._btn(r, "📁", lambda: self._browse(var))
+            return make
 
-        # ── Nhóm 1: Chẩn đoán & Sửa lỗi ────────────────────────
-        grp1 = self._section(lf_sys, "🔍 Chẩn đoán & Sửa lỗi")
-        tk.Label(grp1,
-                 text="  🔺 Tam Giác Vàng: DISM RestoreHealth → SFC → DISM Cleanup",
-                 bg=C["panel"], fg=C["text_dim"],
-                 font=self._fd).pack(anchor=tk.W, padx=px(6), pady=(0, px(3)))
+        def dns_pickers(r):
+            self._label(r, "Preset:")
+            ttk.Combobox(r, textvariable=self.dns_preset_var, values=list(DNS_PRESETS.keys()),
+                         state="readonly", width=18).pack(side=tk.LEFT, padx=4)
+            self._label(r, "Adapter:")
+            self.dns_adapter_combo = ttk.Combobox(r, textvariable=self.dns_adapter_var,
+                                                  width=18, state="readonly")
+            self.dns_adapter_combo.pack(side=tk.LEFT, padx=4)
+            net_btns.append(self._btn(r, "🔄", self._net_refresh_adapters))
 
-        r_rep1 = self._row(grp1, pady=px(5))
-        b_sfc_dism = self._btn(r_rep1, "🔺 Tam Giác Vàng (DISM→SFC→Cleanup)",
-                               self._sys_repair_health, accent=True)
-        b_offline  = self._btn(r_rep1, "🔧 Sửa Offline (WinPE)",
-                               self._sys_repair_offline)
-        r_rep2 = self._row(grp1, pady=(0, px(6)))
-        b_fix_wu   = self._btn(r_rep2, "🛠️ Fix lỗi Windows Update",
-                               self._sys_fix_update, accent=True)
-        b_sfc_only = self._btn(r_rep2, "🔍 SFC nhanh",
-                               self._repair_sfc)
-
-        # ── Nhóm 2: Dọn dẹp ─────────────────────────────────────
-        grp2 = self._section(lf_sys, "🧹 Dọn dẹp")
-        r_cln1 = self._row(grp2, pady=px(4))
-        b_junk = self._btn(r_cln1, "🧹 Dọn rác nhanh (Temp/Prefetch)",
-                           self._sys_clean_junk, accent=True)
-        r_cln2 = self._row(grp2, pady=(0, px(4)))
-        b_deep   = self._btn(r_cln2, "💾 Deep Cleanmgr", self._sys_deep_clean)
-        b_dism_c = self._btn(r_cln2, "🧽 DISM Cleanup",  self._repair_dism_cleanup)
-
-        # ── Nhóm 3: Kích hoạt Windows & Office ──────────────────
-        grp3 = self._section(lf_sys, "🔑 Kích hoạt")
-        tk.Label(grp3,
-                 text="  💡 MAS — github.com/massgravel/Microsoft-Activation-Scripts",
-                 bg=C["panel"], fg=C["text_dim"],
-                 font=self._fd).pack(anchor=tk.W, padx=px(6), pady=(0, px(2)))
-        r_act1 = self._row(grp3, pady=px(4))
-        b_mas   = self._btn(r_act1, "⚡ Kích hoạt Win+Office (MAS)",
-                            self._act_mas_activate, accent=True)
-        r_act2 = self._row(grp3, pady=(0, px(4)))
-        b_lic   = self._btn(r_act2, "📋 Trạng thái License", self._act_status)
-        b_oa3   = self._btn(r_act2, "🔑 Xem key OA3 (BIOS)", self._act_get_key)
-        b_wu_run= self._btn(r_act2, "▶ Mở Windows Update",  self._repair_wu_run)
-
-        # ── Nhóm 4: Sửa lỗi Microsoft Office ────────────────────
-        grp4 = self._section(lf_sys, "📦 Sửa lỗi Office")
-        r_off1 = self._row(grp4, pady=px(4))
-        b_off_q = self._btn(r_off1, "⚡ Quick Repair Office",  self._office_quick_repair, accent=True)
-        b_off_o = self._btn(r_off1, "🌐 Online Repair Office", self._office_online_repair)
-        r_off2 = self._row(grp4, pady=(0, px(4)))
-        b_off_r = self._btn(r_off2, "🗑 Reset Office settings", self._office_reset_settings)
-        b_off_l = self._btn(r_off2, "📋 Liệt kê Office",        self._office_list)
-
-        # ── Nhóm 5: Ổ đĩa & Startup ─────────────────────────────
-        grp5 = self._section(lf_sys, "💿 Ổ đĩa & Startup")
-        r_disk1 = self._row(grp5, pady=px(4))
-        b_dspace  = self._btn(r_disk1, "📊 Dung lượng ổ đĩa",     self._disk_space, accent=True)
-        b_chkdsk  = self._btn(r_disk1, "🔍 Chkdsk C: (readonly)",  self._disk_chkdsk_ro)
-        b_chk_sch = self._btn(r_disk1, "⚙ Lên lịch Chkdsk /F/R", self._disk_chkdsk_schedule)
-        r_startup = self._row(grp5, pady=(0, px(2)))
-        b_startup = self._btn(r_startup, "📋 Liệt kê Startup",  self._startup_list, accent=True)
-        b_stmgr   = self._btn(r_startup, "🚀 Bật/Tắt Startup",  self._startup_manager)
-        b_msconfig= self._btn(r_startup, "⚙ msconfig",
-                              lambda: run_cmd("msconfig",     timeout=5))
-        b_services= self._btn(r_startup, "⚙ services.msc",
-                              lambda: run_cmd("services.msc", timeout=5))
-
-        # ── Nhóm 6: Service Profiles ─────────────────────────────
-        grp6 = self._section(lf_sys, "⚙ Service Optimizer")
-        tk.Label(grp6,
-                 text="  Bật/tắt nhóm dịch vụ theo mục đích sử dụng — cần Admin",
-                 bg=C["panel"], fg=C["text_dim"],
-                 font=self._fd).pack(anchor=tk.W, padx=px(6), pady=(0, px(3)))
-        r_svc1 = self._row(grp6, pady=(px(4), px(6)))
-        b_gaming = self._btn(r_svc1, "🎮 Gaming Mode",
-                             lambda: self._svc_apply_profile("gaming"), accent=True)
-        b_office = self._btn(r_svc1, "💼 Office Mode",
-                             lambda: self._svc_apply_profile("office"))
-        b_minimal= self._btn(r_svc1, "⚡ Minimal Mode",
-                             lambda: self._svc_apply_profile("minimal"))
-
-        # ── Log bảo trì (tím) ────────────────────────────────────
-        self.log_sys = self._log_widget(lf_sys, color="#c084fc", height=11)
-
-        # Đăng ký tất cả nút vào guard list
-        self._sys_btns = [
-            b_sfc_dism, b_fix_wu, b_sfc_only,
-            b_junk, b_deep, b_dism_c,
-            b_mas, b_lic, b_oa3, b_wu_run,
-            b_off_q, b_off_o, b_off_r, b_off_l,
-            b_dspace, b_chkdsk, b_chk_sch,
-            b_startup, b_msconfig, b_services,
+        S, N = sys_btns, net_btns
+        TABS = [
+            ("🖥 Hệ thống", [
+                ("Sửa tệp hệ thống", [
+                    ("Tam Giác Vàng (DISM → SFC)",
+                     "Sửa đầy đủ: DISM RestoreHealth lấy tệp gốc từ Windows Update, rồi SFC thay "
+                     "tệp hỏng, cuối cùng dọn Component Store. Cần Internet, mất 20-40 phút. "
+                     "Nên khởi động lại máy sau khi xong.",
+                     [[B("🔺 Chạy Tam Giác Vàng", self._sys_repair_health, S, accent=True)]],
+                     "khuyến nghị"),
+                    ("Quét tệp hệ thống (SFC)",
+                     "Chỉ chạy sfc /scannow — nhanh hơn, không cần Internet. Nếu SFC báo không sửa "
+                     "được thì chạy Tam Giác Vàng.",
+                     [[B("🔍 Chạy SFC", self._repair_sfc, S, accent=True)]], ""),
+                    ("Sửa offline (WinPE)",
+                     "Máy không vào được Windows: khởi động từ WinPE/USB cứu hộ, chọn ổ Windows "
+                     "và nguồn install.wim để DISM/SFC sửa từ bên ngoài.",
+                     [[B("🔧 Mở Sửa Offline", self._sys_repair_offline, S, accent=True)]], ""),
+                ]),
+                ("Windows Update", [
+                    ("Sửa lỗi Windows Update",
+                     "Update treo, báo lỗi 0x8024…/0x800f…: dừng dịch vụ, xoá SoftwareDistribution "
+                     "và catroot2 rồi khởi động lại. Lịch sử update sẽ bị xoá.",
+                     [[B("🛠️ Sửa Windows Update", self._sys_fix_update, S, accent=True),
+                       B("▶ Mở Windows Update", self._repair_wu_run, S)]], ""),
+                ]),
+                ("Sức khoẻ ổ đĩa", [
+                    ("Kiểm tra ổ đĩa (Chkdsk)",
+                     "Chế độ chỉ đọc quét ngay, không sửa. Lên lịch /F /R sẽ sửa lỗi ở lần khởi "
+                     "động sau — có thể mất hàng giờ với ổ lớn.",
+                     [[B("🔍 Chkdsk C: (chỉ đọc)", self._disk_chkdsk_ro, S, accent=True),
+                       B("⚙ Lên lịch /F /R", self._disk_chkdsk_schedule, S)]], "khởi động lại"),
+                    ("Kiểm tra S.M.A.R.T.",
+                     "Đọc trạng thái sức khoẻ ổ cứng/SSD do ổ tự báo.",
+                     [[B("🩺 Kiểm tra S.M.A.R.T.", self._health_smart, N, accent=True)]], ""),
+                    ("Dung lượng & dọn đĩa",
+                     "Xem dung lượng các ổ. Deep Cleanmgr mở Disk Cleanup với mọi mục đã chọn sẵn.",
+                     [[B("📊 Dung lượng ổ đĩa", self._disk_space, S, accent=True),
+                       B("💾 Deep Cleanmgr", self._sys_deep_clean, S)]], ""),
+                ]),
+                ("Phần cứng & khởi động", [
+                    ("Báo cáo pin",
+                     "Tạo battery report (dung lượng thiết kế so với hiện tại, chu kỳ sạc).",
+                     [[entry("Lưu vào:", self.battery_out_var, browse=True, width=22)],
+                      [B("🔋 Tạo báo cáo pin", self._health_battery, N, accent=True)]], ""),
+                    ("Ứng dụng khởi động cùng Windows",
+                     "Liệt kê và bật/tắt chương trình chạy lúc khởi động — máy khởi động chậm "
+                     "thì xem ở đây trước.",
+                     [[B("📋 Liệt kê", self._startup_list, S, accent=True),
+                       B("🚀 Bật/Tắt", self._startup_manager, S)],
+                      [B("⚙ msconfig", lambda: run_cmd("msconfig", timeout=5), S),
+                       B("⚙ services.msc", lambda: run_cmd("services.msc", timeout=5), S)]], ""),
+                ]),
+            ]),
+            ("🔑 Kích hoạt", [
+                ("Kích hoạt", [
+                    ("Kích hoạt Windows & Office",
+                     "Dùng MAS (github.com/massgravel/Microsoft-Activation-Scripts).",
+                     [[B("⚡ Kích hoạt (MAS)", self._act_mas_activate, S, accent=True)]], ""),
+                    ("Trạng thái bản quyền",
+                     "Xem trạng thái license hiện tại và key OA3 gắn trong BIOS (máy có bản quyền sẵn).",
+                     [[B("📋 Trạng thái License", self._act_status, S, accent=True),
+                       B("🔑 Xem key OA3", self._act_get_key, S)]], ""),
+                ]),
+            ]),
+            ("🌐 Mạng", [
+                ("Sửa kết nối", [
+                    ("Reset mạng (1-Click)",
+                     "Reset Winsock, TCP/IP, DNS và xin lại IP. Cần khởi động lại máy.",
+                     [[B("⚡ Reset mạng", self._net_reset_all, N, color="warning")]], "khởi động lại"),
+                    ("Làm mới IP / DNS",
+                     "Xin lại IP từ router và xoá cache DNS — thử trước khi reset mạng.",
+                     [[B("🔄 Làm mới IP", self._net_renew_ip, N, accent=True),
+                       B("⚡ Flush DNS", self._net_flush_dns, N)]], ""),
+                    ("Thông tin mạng",
+                     "ipconfig /all, bảng ARP và các kết nối đang mở.",
+                     [[B("📄 ipconfig /all", self._net_ipconfig, N, accent=True),
+                       B("🗺 ARP", self._net_arp, N), B("🔌 Netstat", self._net_netstat, N)]], ""),
+                ]),
+                ("Chẩn đoán", [
+                    ("Ping / Latency",
+                     "Ping nhiều host một lúc (cách nhau bằng dấu phẩy/khoảng trắng).",
+                     [[entry("Host(s):", self.net_ping_hosts_var)],
+                      [B("📡 Ping tất cả", self._net_ping_multi, N, accent=True),
+                       B("📊 Latency", self._net_check_latency, N)]], ""),
+                    ("Tracert",
+                     "Dò đường đi tới một host để xem rớt ở chặng nào.",
+                     [[entry("Host:", self.tracert_host_var, width=24),
+                       B("🗺 Tracert", self._net_tracert, N, accent=True)]], ""),
+                ]),
+                ("Cấu hình", [
+                    ("Đổi DNS",
+                     "Đặt nhanh DNS Google, hoặc chọn preset và adapter rồi Áp dụng.",
+                     [[B("🌐 DNS Google (8.8.8.8)", self._net_set_dns_google, N, accent=True)],
+                      [dns_pickers],
+                      [B("✅ Áp dụng DNS", self._net_set_dns, N, accent=True),
+                       B("📋 Xem adapter", self._net_list_adapters, N)]], ""),
+                    ("Firewall",
+                     "Tắt tạm để thử lỗi kết nối/chia sẻ máy in — nhớ bật lại.",
+                     [[B("🛡 Bật Firewall", self._net_firewall_on, N, color="success"),
+                       B("🔓 Tắt Firewall", self._net_firewall_off, N, color="danger")]], "nhớ bật lại"),
+                ]),
+                ("WiFi", [
+                    ("Sao lưu WiFi",
+                     "Xuất toàn bộ profile WiFi (kèm mật khẩu) ra thư mục.",
+                     [[entry("Thư mục:", self._wifi_path_var, browse=True, width=22)],
+                      [B("💾 Backup WiFi", self._backup_wifi, N, accent=True),
+                       B("📋 Liệt kê", self._wifi_list_current, N),
+                       B("🔑 Xem mật khẩu", self._wifi_show_password, N)]], ""),
+                    ("Khôi phục WiFi",
+                     "Nhập lại các profile WiFi đã sao lưu.",
+                     [[entry("Thư mục:", self._wifi_rst_var, browse=True, width=22)],
+                      [B("🔄 Restore WiFi", self._restore_wifi, N, color="success")]], ""),
+                ]),
+            ]),
         ]
 
-        # ════════════════════════════════════════════════════════
-        # CỘT PHẢI — 🌐 MẠNG & CHẨN ĐOÁN
-        # ════════════════════════════════════════════════════════
-        lf_net = tk.LabelFrame(
-            cols, text="  🌐 MẠNG & CHẨN ĐOÁN  ",
-            bg=C["panel"], fg="#60a5fa",
-            font=self._flb,
-            bd=2, relief=tk.GROOVE,
-            labelanchor="n",
-        )
-        lf_net.grid(row=0, column=1, sticky="nsew",
-                    padx=(px(3), px(4)), pady=px(4))
+        from khanh_tool.ui.widgets_lib.list_detail import ListDetail
+        ld = ListDetail(self, f, "Sửa Windows",
+                        "Sửa tệp hệ thống, ổ đĩa, kích hoạt và mạng — sửa Office nằm ở tab Office",
+                        log_color="#c084fc")
+        for tab_name, groups in TABS:
+            ld.tab(tab_name)
+            for group, items in groups:
+                for title, desc, layout, tag in items:
+                    box = ld.item(group, title, desc, tag=tag)
+                    for line in layout:
+                        r = self._row(box, pady=(px(4), px(4)))
+                        for make in line:
+                            make(r)
+        ld.finish()
+        log_w = ld.log
+        # Một log chung — các handler cũ vẫn dùng log_sys / log_net / log_net_sys
+        self.log_sys = self.log_net = self.log_net_sys = log_w
+        self._sys_btns = sys_btns
+        self._net_repair_btns = net_btns
 
-        # ── Nhóm 1: Sửa lỗi kết nối ─────────────────────────────
-        grp3 = self._section(lf_net, "⚡ Sửa lỗi kết nối")
-        r_net1 = self._row(grp3, pady=px(4))
-        b_reset_all = self._btn(
-            r_net1, "⚡ Reset Mạng (1-Click)",
-            self._net_reset_all, accent=True)
-        try: b_reset_all.configure(bg=C["warning"], fg="#000000",
-                                   activebackground=C["danger"])
-        except Exception: pass
-        b_ipconfig = self._btn(r_net1, "📄 ipconfig /all", self._net_ipconfig)
-
-        r_net2 = self._row(grp3, pady=(0, px(5)))
-        b_renew  = self._btn(r_net2, "🔄 Làm mới IP",  self._net_renew_ip)
-        b_flush  = self._btn(r_net2, "⚡ Flush DNS",    self._net_flush_dns)
-        b_arp    = self._btn(r_net2, "🗺 ARP Table",    self._net_arp)
-        b_netstat= self._btn(r_net2, "🔌 Netstat",      self._net_netstat)
-
-        # ── Nhóm 2: Ping / Tracert ───────────────────────────────
-        grp_ping = self._section(lf_net, "📡 Ping / Tracert")
-        r_ph = self._row(grp_ping, pady=(px(3), 0))
-        self._label(r_ph, "Host(s):")
-        self._entry(r_ph, self.net_ping_hosts_var, width=28)
-        r_pb = self._row(grp_ping, pady=(0, px(3)))
-        b_ping  = self._btn(r_pb, "📡 Ping tất cả", self._net_ping_multi, accent=True)
-        b_lat   = self._btn(r_pb, "📊 Latency",     self._net_check_latency)
-        r_th = self._row(grp_ping, pady=(0, px(3)))
-        self._label(r_th, "Tracert:")
-        self._entry(r_th, self.tracert_host_var, width=22)
-        b_tracert = self._btn(r_th, "🗺 Tracert", self._net_tracert)
-
-        # ── Nhóm 3: DNS nhanh ────────────────────────────────────
-        grp_dns = self._section(lf_net, "🔧 DNS")
-        r_dns1 = self._row(grp_dns, pady=px(3))
-        b_dns_g = self._btn(r_dns1, "🌐 Set DNS Google (8.8.8.8)",
-                            self._net_set_dns_google, accent=True)
-        r_dns2 = self._row(grp_dns, pady=(0, px(3)))
-        self._label(r_dns2, "Preset:")
-        ttk.Combobox(r_dns2, textvariable=self.dns_preset_var,
-                     values=list(DNS_PRESETS.keys()),
-                     state="readonly", width=20).pack(side=tk.LEFT, padx=4)
-        r_dns3 = self._row(grp_dns, pady=(0, px(3)))
-        self._label(r_dns3, "Adapter:")
-        self.dns_adapter_combo = ttk.Combobox(
-            r_dns3, textvariable=self.dns_adapter_var, width=22, state="readonly")
-        self.dns_adapter_combo.pack(side=tk.LEFT, padx=4)
-        b_scan_adp = self._btn(r_dns3, "🔄", self._net_refresh_adapters)
-        r_dns4 = self._row(grp_dns, pady=(0, px(4)))
-        b_dns_apply = self._btn(r_dns4, "✅ Áp dụng DNS", self._net_set_dns, accent=True)
-        b_dns_list  = self._btn(r_dns4, "📋 Xem adapter", self._net_list_adapters)
-
-        # ── Nhóm 4: Firewall & Sức khoẻ ─────────────────────────
-        grp_fw = self._section(lf_net, "🛡 Firewall & Phần cứng")
-        r_fw = self._row(grp_fw, pady=px(4))
-        b_fw_off = self._btn(r_fw, "🔓 Tắt Firewall", self._net_firewall_off)
-        b_fw_on  = self._btn(r_fw, "🛡 Bật Firewall",  self._net_firewall_on)
-        try: b_fw_off.configure(bg=C["danger"],  fg="#ffffff")
-        except Exception: pass
-        try: b_fw_on.configure( bg=C["success"], fg="#ffffff")
-        except Exception: pass
-
-        r_hw = self._row(grp_fw, pady=(0, px(4)))
-        b_smart   = self._btn(r_hw, "🩺 S.M.A.R.T", self._health_smart, accent=True)
-        b_battery = self._btn(r_hw, "🔋 Battery",    self._health_battery)
-        r_hw2 = self._row(grp_fw, pady=(0, px(4)))
-        self._label(r_hw2, "Lưu report:")
-        self._entry(r_hw2, self.battery_out_var, width=20)
-        self._btn(r_hw2, "📁", lambda: self._browse(self.battery_out_var))
-
-        # ── Nhóm 5: WiFi Backup / Restore ───────────────────────
-        grp_wifi = self._section(lf_net, "📶 WiFi")
-
-        r_wf0 = self._row(grp_wifi, pady=(px(3), 0))
-        self._label(r_wf0, "Backup:")
-        self._entry(r_wf0, self._wifi_path_var, width=20)
-        self._btn(r_wf0, "📁", lambda: self._browse(self._wifi_path_var))
-
-        r_wf1 = self._row(grp_wifi, pady=(0, px(3)))
-        b_bk_wifi = self._btn(r_wf1, "💾 Backup WiFi",    self._backup_wifi, accent=True)
-        b_ls_wifi = self._btn(r_wf1, "📋 Liệt kê",        self._wifi_list_current)
-        b_pw_wifi = self._btn(r_wf1, "🔑 Xem Password",   self._wifi_show_password)
-
-        r_wf2 = self._row(grp_wifi, pady=(px(3), 0))
-        self._label(r_wf2, "Restore:")
-        self._entry(r_wf2, self._wifi_rst_var, width=20)
-        self._btn(r_wf2, "📁", lambda: self._browse(self._wifi_rst_var))
-
-        r_wf3 = self._row(grp_wifi, pady=(0, px(4)))
-        b_rst_wifi = self._btn(r_wf3, "🔄 Restore WiFi", self._restore_wifi, accent=True)
-        try: b_rst_wifi.configure(bg=C["success"], fg="#ffffff")
-        except Exception: pass
-
-        # ── Log mạng (xanh) ──────────────────────────────────────
-        self.log_net = self._log_widget(lf_net, color="#60a5fa", height=10)
-        # Alias để _net_run_guarded tìm thấy
-        self.log_net_sys = self.log_net
-
-        # Đăng ký guard list mạng
-        self._net_repair_btns = [
-            b_reset_all, b_ipconfig, b_renew, b_flush, b_arp, b_netstat,
-            b_ping, b_lat, b_tracert, b_dns_g, b_dns_apply, b_dns_list,
-            b_scan_adp, b_fw_off, b_fw_on, b_smart, b_battery,
-            b_bk_wifi, b_ls_wifi, b_pw_wifi, b_rst_wifi,
-        ]
-
-        # ── Bottom bar ───────────────────────────────────────────
-        self._btn(bot, "🗑 Xóa Log Hệ thống",
-                  lambda: self._clear_log(self.log_sys))
-        self._btn(bot, "🗑 Xóa Log Mạng",
-                  lambda: self._clear_log(self.log_net),
-                  side=tk.RIGHT)
+        # ── Bottom bar ─────────────────────────────────────────
+        self._btn(bot, "🗑 Xóa log", lambda: self._clear_log(log_w))
 
     # ════════════════════════════════════════════════════════════
     # SYSTEM MAINTENANCE HANDLERS

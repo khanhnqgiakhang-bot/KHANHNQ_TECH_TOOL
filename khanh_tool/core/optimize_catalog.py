@@ -19,9 +19,10 @@ from pathlib import Path
 
 def optimize_catalog() -> list[OptAction]:
     """
-    36 action tối ưu — mỗi action có undo_cmd/undo_script để hoàn tác.
+    33 action tối ưu — action nào đảo ngược được thì có undo_cmd/undo_script; mục xóa dữ liệu/sửa chữa thì không (nút Hoàn tác ẩn).
     Phân nhóm: 🧹 Dọn dẹp | ⚡ Hiệu năng | 🛡 Privacy | 🔧 Dịch vụ
-               🗑 Debloat | 🛠 Sửa hệ thống | 🌐 Mạng
+               🗑 Debloat | 🌐 Mạng
+    (SFC/DISM/reset Windows Update nằm ở tab Sửa Windows, không lặp lại ở đây.)
     """
 
     # ── Feasibility helpers ──────────────────────────────────────
@@ -77,8 +78,7 @@ def optimize_catalog() -> list[OptAction]:
                   r'cmd /c del /q /f /s "%TEMP%\*" 2>nul & del /q /f /s "C:\Windows\Temp\*" 2>nul',
                   requires_admin=True, timeout=120,
                   category="🧹 Dọn dẹp", risk="safe", estimated_time="< 2 phút",
-                  feasibility_check=_admin_only,
-                  undo_script="Write-Output 'File Temp đã xóa vĩnh viễn — không thể hoàn tác.'"),
+                  feasibility_check=_admin_only),
 
         PsAction("cleanup_prefetch",
                  "🧹 Dọn Prefetch cũ (> 30 ngày)",
@@ -94,8 +94,7 @@ Get-ChildItem "C:\Windows\Prefetch" -Filter "*.pf" -EA SilentlyContinue |
                  cmd_fallback=r'del /q /f "C:\Windows\Prefetch\*.pf" 2>nul',
                  requires_admin=True, timeout=60,
                  category="🧹 Dọn dẹp", risk="safe", estimated_time="< 1 phút",
-                 feasibility_check=_path_exists(r"C:\Windows\Prefetch"),
-                 undo_script="Write-Output 'Prefetch tu tao lai khi chay ung dung.'"),
+                 feasibility_check=_path_exists(r"C:\Windows\Prefetch")),
 
         CmdAction("cleanup_downloads_tmp",
                   "🧹 Xóa file .tmp trong Downloads",
@@ -103,8 +102,7 @@ Get-ChildItem "C:\Windows\Prefetch" -Filter "*.pf" -EA SilentlyContinue |
                   r'cmd /c del /q /f "%USERPROFILE%\Downloads\*.tmp" "%USERPROFILE%\Downloads\*.crdownload" 2>nul',
                   requires_admin=False, timeout=30,
                   category="🧹 Dọn dẹp", risk="safe", estimated_time="< 30 giây",
-                  feasibility_check=_no_check,
-                  undo_script="Write-Output 'File .tmp da xoa - khong the khoi phuc.'"),
+                  feasibility_check=_no_check),
 
         CmdAction("dism_cleanup",
                   "🧽 DISM Cleanup Component Store",
@@ -112,8 +110,7 @@ Get-ChildItem "C:\Windows\Prefetch" -Filter "*.pf" -EA SilentlyContinue |
                   "dism /online /cleanup-image /startcomponentcleanup /resetbase",
                   requires_admin=True, timeout=2700,
                   category="🧹 Dọn dẹp", risk="warn", estimated_time="15-45 phút",
-                  feasibility_check=_admin_only,
-                  undo_script="Write-Output 'DISM resetbase khong the hoan tac. Can reinstall Windows de phuc hoi.'"),
+                  feasibility_check=_admin_only),
 
         PsAction("cleanup_event_logs",
                  "🧹 Xóa Event Logs",
@@ -131,8 +128,7 @@ Get-WinEvent -ListLog * -EA SilentlyContinue |
                  cmd_fallback=r'wevtutil el | findstr /v Security | for /f %L in (more) do wevtutil cl %L 2>nul',
                  requires_admin=True, timeout=60,
                  category="🧹 Dọn dẹp", risk="safe", estimated_time="< 1 phút",
-                 feasibility_check=_admin_only,
-                 undo_script="Write-Output 'Event Logs da xoa khong the khoi phuc.'"),
+                 feasibility_check=_admin_only),
 
         PsAction("cleanup_thumbnail_cache",
                  "🧹 Xóa Thumbnail Cache",
@@ -146,8 +142,7 @@ Start-Process explorer
 """,
                  requires_admin=False, timeout=30,
                  category="🧹 Dọn dẹp", risk="safe", estimated_time="< 30 giây",
-                 feasibility_check=_need_ps,
-                 undo_script="Write-Output 'Thumbnail cache tu tao lai khi duyet file.'"),
+                 feasibility_check=_need_ps),
 
         PsAction("cleanup_font_cache",
                  "🧹 Rebuild Font Cache",
@@ -164,8 +159,7 @@ Start-Service FontCache -EA SilentlyContinue
 """,
                  requires_admin=True, timeout=30,
                  category="🧹 Dọn dẹp", risk="safe", estimated_time="< 30 giây",
-                 feasibility_check=_admin_only,
-                 undo_script="Write-Output 'Font Cache se tu rebuild.'"),
+                 feasibility_check=_admin_only),
 
         # ─── ⚡ HIỆU NĂNG ─────────────────────────────────────
 
@@ -525,38 +519,6 @@ reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Search" /v CortanaEnable
                  undo_cmd=(r'reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search" /v AllowCortana /f & '
                            r'reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Search" /v CortanaEnabled /t REG_DWORD /d 1 /f')),
 
-        # ─── 🛠 SỬA HỆ THỐNG ────────────────────────────────
-
-        CmdAction("sfc_scan",
-                  "🔍 SFC /scannow",
-                  "Quét và sửa file Windows bị hỏng.",
-                  "sfc /scannow",
-                  requires_admin=True, timeout=1200,
-                  category="🛠 Sửa hệ thống", risk="safe", estimated_time="5-20 phút",
-                  feasibility_check=_admin_only,
-                  undo_script="Write-Output 'SFC la cong cu sua chua — khong can hoan tac.'"),
-
-        CmdAction("dism_restore",
-                  "🛠 DISM /RestoreHealth",
-                  "Sửa Windows image từ Windows Update — cần Internet.",
-                  "dism /online /cleanup-image /restorehealth",
-                  requires_admin=True, timeout=1800,
-                  category="🛠 Sửa hệ thống", risk="safe", estimated_time="15-40 phút",
-                  feasibility_check=_admin_only,
-                  undo_script="Write-Output 'DISM Restore la cong cu sua chua — khong can hoan tac.'"),
-
-        CmdAction("wu_reset",
-                  "🔄 Reset Windows Update components",
-                  "Dừng WU services, xóa SoftwareDistribution, khởi động lại.",
-                  (r'net stop wuauserv & net stop cryptSvc & net stop bits & net stop msiserver & '
-                   r'rmdir /s /q "C:\Windows\SoftwareDistribution" & '
-                   r'rmdir /s /q "C:\Windows\System32\catroot2" & '
-                   r'net start wuauserv & net start cryptSvc & net start bits & net start msiserver'),
-                  requires_admin=True, timeout=120,
-                  category="🛠 Sửa hệ thống", risk="warn", estimated_time="1-3 phút",
-                  feasibility_check=_admin_only,
-                  undo_cmd=r'net start wuauserv & net start cryptSvc & net start bits & net start msiserver'),
-
         # ─── 🌐 MẠNG ──────────────────────────────────────────
 
         CmdAction("flush_dns",
@@ -565,8 +527,7 @@ reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Search" /v CortanaEnable
                   "ipconfig /flushdns",
                   requires_admin=False, timeout=15,
                   category="🌐 Mạng", risk="safe", estimated_time="< 5 giây",
-                  feasibility_check=_no_check,
-                  undo_script="Write-Output 'DNS cache tu tich luy lai — khong can hoan tac.'"),
+                  feasibility_check=_no_check),
 
         PsAction("tcp_autotuning",
                  "📶 Tối ưu TCP AutoTuning",
@@ -615,3 +576,70 @@ reg delete "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters" /v Disable
 """,
                  undo_fallback=r'reg delete "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters" /v DisabledComponents /f'),
     ]
+
+
+# ── Hồ sơ tối ưu (preset) cho tab "Tự động" ────────────────────────
+# Mỗi hồ sơ chỉ tham chiếu key có trong optimize_catalog(). Mục "warn"
+# chỉ xuất hiện ở hồ sơ ghi rõ là mạnh tay.
+OPT_PRESETS: list[dict] = [
+    {
+        "key": "basic", "icon": "✔", "title": "Cơ bản",
+        "short": "Máy mới cài hoặc chuẩn bị giao cho khách",
+        "desc": ("Chỉ làm những việc an toàn tuyệt đối: dọn file rác, tắt thu thập "
+                 "dữ liệu và quảng cáo. Không đổi power plan, không tắt dịch vụ, "
+                 "không gỡ ứng dụng, giữ nguyên Windows Search và Hibernate."),
+        "time": "2-4 phút",
+        "actions": ["cleanup_temp", "cleanup_downloads_tmp", "cleanup_thumbnail_cache",
+                    "disable_telemetry", "disable_adid", "disable_bing_search", "flush_dns"],
+    },
+    {
+        "key": "office", "icon": "💼", "title": "Văn phòng",
+        "short": "Tối ưu nhẹ cho máy văn phòng — dọn dẹp + riêng tư",
+        "desc": ("Như Cơ bản, thêm tắt lịch sử hoạt động, tắt dịch vụ Fax/Xbox không "
+                 "dùng, tắt Fast Startup (tránh lỗi update/máy in) và tối ưu mạng. "
+                 "Giữ nguyên máy in (Print Spooler) và tìm kiếm."),
+        "time": "4-6 phút",
+        "actions": ["cleanup_temp", "cleanup_downloads_tmp", "cleanup_thumbnail_cache",
+                    "disable_telemetry", "disable_diagtrack_svc", "disable_adid",
+                    "disable_bing_search", "disable_activity_history", "disable_fax",
+                    "disable_xbox_services", "disable_fast_startup", "tcp_autotuning",
+                    "page_file_auto", "flush_dns"],
+    },
+    {
+        "key": "gaming", "icon": "🎮", "title": "Gaming",
+        "short": "Hiệu năng game — power plan cao, giảm độ trễ",
+        "desc": ("Bật Ultimate/High Performance, hiệu ứng hình ảnh tối giản, timer "
+                 "1ms, tắt Nagle (giảm ping) và thu thập dữ liệu. Giữ dịch vụ Xbox "
+                 "(Game Bar/Game Pass cần). Có mục 'Cẩn thận' — nên dùng cho PC chơi game."),
+        "time": "3-5 phút",
+        "actions": ["cleanup_temp", "ultimate_perf", "set_high_perf", "visual_best_perf",
+                    "timer_resolution", "ntfs_last_access", "disable_telemetry",
+                    "disable_diagtrack_svc", "disable_bing_search", "tcp_autotuning",
+                    "disable_nagle", "flush_dns"],
+    },
+    {
+        "key": "privacy", "icon": "🛡", "title": "Riêng tư tối đa",
+        "short": "Tắt toàn bộ thu thập dữ liệu, quảng cáo, AI Recall",
+        "desc": ("Tắt Telemetry/DiagTrack, Advertising ID, Bing trong Start, Activity "
+                 "History, Windows Recall và Cortana. Không ảnh hưởng hiệu năng hay "
+                 "ứng dụng; tất cả đều hoàn tác được."),
+        "time": "1-2 phút",
+        "actions": ["disable_telemetry", "disable_diagtrack_svc", "disable_adid",
+                    "disable_bing_search", "disable_recall_ai", "disable_activity_history",
+                    "disable_cortana"],
+    },
+    {
+        "key": "speed", "icon": "🚀", "title": "Tốc độ tối đa",
+        "short": "Máy yếu/cũ — dọn sâu + Ultimate plan + gỡ app rác",
+        "desc": ("Tối ưu triệt để cho máy cấu hình thấp: dọn rác sâu (cả DISM), power "
+                 "plan cao nhất, tắt Hibernate/Fast Startup, hiệu ứng tối giản, tắt "
+                 "Search Indexing và gỡ app rác. Có mục 'Cẩn thận' — không dùng cho "
+                 "laptop cần pin lâu."),
+        "time": "10-20 phút",
+        "actions": ["cleanup_temp", "cleanup_prefetch", "cleanup_downloads_tmp",
+                    "cleanup_thumbnail_cache", "dism_cleanup", "ultimate_perf",
+                    "set_high_perf", "disable_hibernate", "disable_fast_startup",
+                    "ntfs_last_access", "visual_best_perf", "disable_search_indexing",
+                    "disable_telemetry", "disable_diagtrack_svc", "debloat_light"],
+    },
+]
