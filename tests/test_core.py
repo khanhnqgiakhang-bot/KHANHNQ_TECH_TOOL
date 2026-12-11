@@ -126,6 +126,30 @@ class BackupGuardTests(unittest.TestCase):
         self.assertGreaterEqual(BackupMixin.MAX_WORKERS, 1)
 
 
+class DashboardServiceTests(unittest.TestCase):
+    def test_driver_url(self):
+        from khanh_tool.services.dashboard_service import driver_url
+        self.assertIn("servicetag/7LLZG82", driver_url("Dell Inc.", "OptiPlex 9020", "7LLZG82"))
+        self.assertIn("lenovo.com", driver_url("LENOVO", "20XX", "PF1ABCDE"))
+        self.assertIn("serialnumber=5CD1234XYZ", driver_url("HP", "ProBook", "5CD1234XYZ"))
+        # serial rac -> tim kiem Google theo model
+        self.assertIn("google.com", driver_url("Dell Inc.", "OptiPlex", "To be filled by O.E.M."))
+
+    def test_normalize_single_objects(self):
+        from khanh_tool.services.dashboard_service import normalize
+        d = normalize({"gpus": {"name": "X"}, "net": {"dns": "8.8.8.8"},
+                       "ram_modules": {"size": 1, "speed": 1600, "type": 24}})
+        self.assertEqual(d["gpus"], [{"name": "X"}])
+        self.assertEqual(d["net"][0]["dns"], ["8.8.8.8"])
+        self.assertEqual((d["ram_type"], d["ram_speed"], d["disks"]), ("DDR3", 1600, []))
+
+    def test_cpu_meter_math(self):
+        from khanh_tool.services.dashboard_service import CpuMeter
+        m = CpuMeter(); m._last = (0, 0, 0)
+        # idle 25, kernel(incl. idle) 50, user 50 -> 75% busy
+        self.assertAlmostEqual(m.update((25, 50, 50)), 75.0)
+
+
 class HandoverEscapeTests(unittest.TestCase):
     def test_report_escapes_and_ignores_placeholders(self):
         try:
