@@ -4,6 +4,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
+import html as _html
 import threading, os, re, time, hashlib, shutil, tempfile, zlib, webbrowser, json, random, urllib.request, ctypes
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -127,7 +128,10 @@ class HandoverMixin:
                            highlightbackground=C["border"],
                            highlightcolor=C["accent"])
             ent.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, px(8)))
-            ent.insert(0, placeholder)
+            self._ho_placeholders = getattr(self, "_ho_placeholders", set())
+            self._ho_placeholders.add(placeholder)
+            if not var.get():
+                ent.insert(0, placeholder)
             ent.bind("<FocusIn>",
                      lambda e, p=placeholder, v=var:
                          (v.set("") if v.get() == p else None))
@@ -375,8 +379,8 @@ try {
 
     def _ho_generate_report(self) -> None:
         """Tổng hợp dữ liệu → render HTML → lưu file → mở browser."""
-        customer = self._ho_customer_var.get().strip() or "Khách hàng"
-        tech     = self._ho_tech_var.get().strip()     or "Kỹ thuật viên"
+        customer = self._ho_field(self._ho_customer_var) or "Khách hàng"
+        tech     = self._ho_field(self._ho_tech_var)     or "Kỹ thuật viên"
         out_dir  = Path(self._ho_out_var.get().strip())
         log_w    = self.log_handover
 
@@ -430,6 +434,11 @@ try {
         else:
             threading.Thread(target=task, daemon=True).start()
 
+    def _ho_field(self, var) -> str:
+        """Giá trị ô nhập, bỏ qua nếu vẫn là chữ gợi ý (placeholder)."""
+        v = var.get().strip()
+        return "" if v in getattr(self, "_ho_placeholders", ()) else v
+
     def _ho_open_last_report(self) -> None:
         """Mở báo cáo HTML vừa tạo trong trình duyệt mặc định."""
         if self._ho_last_report_path and Path(self._ho_last_report_path).exists():
@@ -451,13 +460,14 @@ try {
           6. Footer ký xác nhận
         """
         now_str  = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
-        customer = self._ho_customer_var.get().strip()   or "—"
-        phone_c  = self._ho_phone_var.get().strip()      or "—"
-        device   = self._ho_device_var.get().strip()     or "—"
-        serial   = self._ho_serial_var.get().strip()     or "—"
-        tech     = self._ho_tech_var.get().strip()       or "—"
-        phone_t  = self._ho_tech_phone_var.get().strip() or PHONE
-        note     = self._ho_note_var.get().strip()       or ""
+        esc      = lambda v: _html.escape(str(v), quote=True)
+        customer = esc(self._ho_field(self._ho_customer_var)   or "—")
+        phone_c  = esc(self._ho_field(self._ho_phone_var)      or "—")
+        device   = esc(self._ho_field(self._ho_device_var)     or "—")
+        serial   = esc(self._ho_field(self._ho_serial_var)     or "—")
+        tech     = esc(self._ho_field(self._ho_tech_var)       or "—")
+        phone_t  = esc(self._ho_field(self._ho_tech_phone_var) or PHONE)
+        note     = esc(self._ho_field(self._ho_note_var)       or "")
         dur      = SESSION.duration_str
         cache    = self._ho_hw_cache
 
@@ -472,7 +482,7 @@ try {
                 rows.append(
                     f"<tr style='background:{bg}'>"
                     f"<td style='width:24px;color:#6b7280'>{i+1}</td>"
-                    f"<td>{line}</td></tr>"
+                    f"<td>{esc(line)}</td></tr>"
                 )
             return "\n".join(rows)
 
@@ -486,7 +496,7 @@ try {
                 parts = raw.split("|")
                 if len(parts) < 4:
                     continue
-                model, status, size = parts[1], parts[2], parts[3]
+                model, status, size = (esc(x) for x in parts[1:4])
                 color = "#166534" if "✅" in status else "#991b1b"
                 rows.append(
                     f"<tr>"
@@ -507,7 +517,7 @@ try {
                 parts = raw.split("|")
                 if len(parts) < 4:
                     continue
-                name, ver, pub = parts[1], parts[2], parts[3]
+                name, ver, pub = (esc(x) for x in parts[1:4])
                 bg = "#f9fafb" if i % 2 == 0 else "#ffffff"
                 rows.append(
                     f"<tr style='background:{bg}'>"
@@ -539,13 +549,13 @@ try {
             icon_map = SessionLog.ICONS
             rows = []
             for i, ev in enumerate(events):
-                st     = ev.get("status", "info")
+                st     = esc(ev.get("status", "info"))
                 fc, bg, badge = color_map.get(st, ("#374151", "#f3f4f6", "•"))
-                cat    = ev.get("category", "")
+                cat    = esc(ev.get("category", ""))
                 icon   = icon_map.get(cat, "•")
-                action = ev.get("action", "")
-                detail = ev.get("detail", "")
-                ts     = ev.get("ts", "")
+                action = esc(ev.get("action", ""))
+                detail = esc(ev.get("detail", ""))
+                ts     = esc(ev.get("ts", ""))
                 row_bg = "#f9fafb" if i % 2 == 0 else "#ffffff"
                 _ds    = "color:#6b7280;font-size:11px"
                 detail_html = (
@@ -568,10 +578,10 @@ try {
             return "\n".join(rows)
 
         # ── OS / net info ────────────────────────────────────
-        os_info  = (cache.get("os",  ["N/A"])[:1] or ["N/A"])[0]
-        cpu_info = (cache.get("cpu", ["N/A"])[:1] or ["N/A"])[0]
-        ram_info = (cache.get("ram", ["N/A"])[:1] or ["N/A"])[0]
-        temp_info = "<br>".join(cache.get("temp", ["N/A"])[:3]) or "N/A"
+        os_info  = esc(((cache.get("os",  ["N/A"])[:1] or ["N/A"])[0])[:60])
+        cpu_info = esc((cache.get("cpu", ["N/A"])[:1] or ["N/A"])[0])
+        ram_info = esc((cache.get("ram", ["N/A"])[:1] or ["N/A"])[0])
+        temp_info = "<br>".join(esc(t) for t in cache.get("temp", ["N/A"])[:3]) or "N/A"
         n_apps   = sum(1 for l in cache.get("sw", []) if l.startswith("APP|"))
 
         summary  = SESSION.summary
@@ -738,7 +748,7 @@ try {
         <h3>🔧 Kỹ thuật viên</h3>
         <div class="val">{tech}</div>
         <div class="row-item"><span class="lbl">SĐT:</span> {phone_t}</div>
-        <div class="row-item"><span class="lbl">Hệ điều hành:</span> {os_info[:60]}</div>
+        <div class="row-item"><span class="lbl">Hệ điều hành:</span> {os_info}</div>
         <div class="row-item"><span class="lbl">Công cụ:</span> KHANHNQ Tool {APP_VERSION}</div>
       </div>
     </div>
