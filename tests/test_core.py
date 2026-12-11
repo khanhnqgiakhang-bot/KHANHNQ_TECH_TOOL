@@ -111,6 +111,21 @@ class CatalogTests(unittest.TestCase):
             self.assertNotRegex(a.undo_script.strip(), r"^Write-Output\s+'[^']*'$", a.key)
 
 
+class BackupGuardTests(unittest.TestCase):
+    def test_dest_inside_source_rejected(self):
+        from khanh_tool.core.models import Item
+        from khanh_tool.features.backup import BackupMixin
+        items = [Item("Desktop", Path(r"C:\U\X\Desktop"))]
+        self.assertTrue(BackupMixin._bak_dest_conflict(Path(r"C:\U\X\Desktop\BK"), items))
+        self.assertTrue(BackupMixin._bak_dest_conflict(Path(r"C:\U\X\Desktop"), items))
+        self.assertFalse(BackupMixin._bak_dest_conflict(Path(r"D:\BK"), items))
+        self.assertFalse(BackupMixin._bak_dest_conflict(Path(r"C:\U\X\Desktop2"), items))
+
+    def test_workers_defined(self):
+        from khanh_tool.features.backup import BackupMixin
+        self.assertGreaterEqual(BackupMixin.MAX_WORKERS, 1)
+
+
 class HandoverEscapeTests(unittest.TestCase):
     def test_report_escapes_and_ignores_placeholders(self):
         try:

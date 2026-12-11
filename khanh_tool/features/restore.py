@@ -176,6 +176,12 @@ class RestoreMixin:
         self.log(log_w, f"   Nguồn: {backup_root}")
         self.log(log_w, "═" * 52)
 
+        if is_admin():
+            self.log(log_w, "🛡 Tạo điểm khôi phục hệ thống …")
+            ok_rp = _create_restore_point("KhanhTool: Restore Data")
+            self.log(log_w, "  ✅ Đã tạo" if ok_rp else
+                     "  ⚠ Không tạo được (System Restore tắt hoặc giới hạn 1 điểm/24h)")
+
         # ── [0] Safety check — dung lượng ─────────────────────
         self.log(log_w, "━" * 52)
         self.log(log_w, "💾 [0] Kiểm tra dung lượng ổ đích …")
@@ -187,7 +193,11 @@ class RestoreMixin:
         self.log(log_w, "━" * 52)
         self.log(log_w, "👤 [1/7] Kiểm tra User Mapping …")
 
-        current_user = os.environ.get("USERNAME", "")
+        # User đích = profile đã chọn ở ô Target (không phải tài khoản đang chạy tool)
+        try:
+            current_user = Path(self.items_target[0].src).parent.name
+        except Exception:
+            current_user = os.environ.get("USERNAME", "")
         backup_user  = self._rst_detect_backup_user(backup_root)
         items_to_use = list(self.items_target)
 
@@ -205,7 +215,10 @@ class RestoreMixin:
         else:
             self.log(log_w, f"  ✅ User match: '{current_user}'")
 
-        avail = [it for it in items_to_use if (backup_root / it.key).exists()]
+        # Fonts không copy đè vào Windows\Fonts ở đây: bước [4/7] chỉ cài font
+        # còn thiếu và đăng ký registry (copy trước thì font bị coi là "đã có").
+        avail = [it for it in items_to_use
+                 if it.key != "Fonts" and (backup_root / it.key).exists()]
         total = len(avail)
         if not avail:
             self.log(log_w, "⚠ Không tìm thấy dữ liệu backup hợp lệ!")
@@ -283,11 +296,11 @@ class RestoreMixin:
         # ── [6/7] Fix Permissions ──────────────────────────────
         self.log(log_w, "━" * 52)
         self.log(log_w, "🔐 [6/7] Fix Permissions (icacls) …")
-        target_home = Path(self.items_target[0].src).parent \
-            if self.items_target else None
-        if target_home and target_home.exists():
-            self._rst_fix_permissions(target_home, log_w)
-        else:
+        restored_dirs = [Path(dst) for _k, ok_i, _s, dst in items_done
+                         if ok_i and Path(dst).is_dir()]
+        for d in restored_dirs:
+            self._rst_fix_permissions(d, log_w)
+        if not restored_dirs:
             self.log(log_w, "  ℹ Bỏ qua icacls")
 
         # ── [7/7] Driver Restore (nếu checkbox được chọn) ──────
