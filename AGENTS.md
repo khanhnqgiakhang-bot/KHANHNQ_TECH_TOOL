@@ -1,14 +1,14 @@
 # AGENTS.md
 
 ## Scope
-- Windows-only Python/Tkinter desktop app (`KHANHNQ TECH TOOL`, `khanh_tool/`). Git repo (`main`). CI: `.github/workflows/release.yml` builds the EXE on `v*` tags (or manual dispatch) and attaches `KHANHNQ_TECH_TOOL-<tag>-windows.zip` to a GitHub Release. No lint/test/typecheck config, no dependency manifest (runtime is stdlib only).
+- Windows-only Python/Tkinter desktop app (`KHANHNQ TECH TOOL`, `khanh_tool/`). Git repo (`main`). CI: `.github/workflows/release.yml` builds the EXE on `v*` tags (or manual dispatch) and attaches `KHANHNQ_TECH_TOOL-<tag>-windows.zip` to a GitHub Release. No lint/typecheck config, no dependency manifest (runtime is stdlib only).
 - Do not edit generated/runtime artifacts: `**/__pycache__/`, `system_repair.log`, `khanh_tool/build_temp/`, `khanh_tool/dist/`.
 
 ## Commands
 - Run from repo root: `python run.py` or `START.bat`.
 - Package entry (as documented in code): `python -m khanh_tool.run` from repo root; do not run `run.py` from inside `khanh_tool/`.
 - Build Windows EXE (PyInstaller, onedir, UAC admin): run `khanh_tool\BUILD.bat` from `khanh_tool\` (it `cd /d "%~dp0"`). Output: `khanh_tool\dist\KHANHNQ_TECH_TOOL\KHANHNQ_TECH_TOOL.exe`; distribute the whole `dist\KHANHNQ_TECH_TOOL\` folder.
-- No automated test suite found; verify changes by running the app and exercising the affected tab/flow.
+- Tests: stdlib `unittest` in `tests/` — run `python -m unittest -v` from repo root (covers updater zip guards, Office macro stripping, optimize catalog, handover HTML escaping). UI changes still need a manual run of the affected tab/flow.
 
 ## Architecture
 - Entrypoints: root `run.py`/`START.bat` -> `khanh_tool.run.main()` -> `tk.Tk()` + `ui.app.TechTool`.

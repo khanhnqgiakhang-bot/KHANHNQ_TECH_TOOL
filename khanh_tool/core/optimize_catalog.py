@@ -19,7 +19,7 @@ from pathlib import Path
 
 def optimize_catalog() -> list[OptAction]:
     """
-    36 action tối ưu — mỗi action có undo_cmd/undo_script để hoàn tác.
+    36 action tối ưu — action nào đảo ngược được thì có undo_cmd/undo_script; mục xóa dữ liệu/sửa chữa thì không (nút Hoàn tác ẩn).
     Phân nhóm: 🧹 Dọn dẹp | ⚡ Hiệu năng | 🛡 Privacy | 🔧 Dịch vụ
                🗑 Debloat | 🛠 Sửa hệ thống | 🌐 Mạng
     """
@@ -77,8 +77,7 @@ def optimize_catalog() -> list[OptAction]:
                   r'cmd /c del /q /f /s "%TEMP%\*" 2>nul & del /q /f /s "C:\Windows\Temp\*" 2>nul',
                   requires_admin=True, timeout=120,
                   category="🧹 Dọn dẹp", risk="safe", estimated_time="< 2 phút",
-                  feasibility_check=_admin_only,
-                  undo_script="Write-Output 'File Temp đã xóa vĩnh viễn — không thể hoàn tác.'"),
+                  feasibility_check=_admin_only),
 
         PsAction("cleanup_prefetch",
                  "🧹 Dọn Prefetch cũ (> 30 ngày)",
@@ -94,8 +93,7 @@ Get-ChildItem "C:\Windows\Prefetch" -Filter "*.pf" -EA SilentlyContinue |
                  cmd_fallback=r'del /q /f "C:\Windows\Prefetch\*.pf" 2>nul',
                  requires_admin=True, timeout=60,
                  category="🧹 Dọn dẹp", risk="safe", estimated_time="< 1 phút",
-                 feasibility_check=_path_exists(r"C:\Windows\Prefetch"),
-                 undo_script="Write-Output 'Prefetch tu tao lai khi chay ung dung.'"),
+                 feasibility_check=_path_exists(r"C:\Windows\Prefetch")),
 
         CmdAction("cleanup_downloads_tmp",
                   "🧹 Xóa file .tmp trong Downloads",
@@ -103,8 +101,7 @@ Get-ChildItem "C:\Windows\Prefetch" -Filter "*.pf" -EA SilentlyContinue |
                   r'cmd /c del /q /f "%USERPROFILE%\Downloads\*.tmp" "%USERPROFILE%\Downloads\*.crdownload" 2>nul',
                   requires_admin=False, timeout=30,
                   category="🧹 Dọn dẹp", risk="safe", estimated_time="< 30 giây",
-                  feasibility_check=_no_check,
-                  undo_script="Write-Output 'File .tmp da xoa - khong the khoi phuc.'"),
+                  feasibility_check=_no_check),
 
         CmdAction("dism_cleanup",
                   "🧽 DISM Cleanup Component Store",
@@ -112,8 +109,7 @@ Get-ChildItem "C:\Windows\Prefetch" -Filter "*.pf" -EA SilentlyContinue |
                   "dism /online /cleanup-image /startcomponentcleanup /resetbase",
                   requires_admin=True, timeout=2700,
                   category="🧹 Dọn dẹp", risk="warn", estimated_time="15-45 phút",
-                  feasibility_check=_admin_only,
-                  undo_script="Write-Output 'DISM resetbase khong the hoan tac. Can reinstall Windows de phuc hoi.'"),
+                  feasibility_check=_admin_only),
 
         PsAction("cleanup_event_logs",
                  "🧹 Xóa Event Logs",
@@ -131,8 +127,7 @@ Get-WinEvent -ListLog * -EA SilentlyContinue |
                  cmd_fallback=r'wevtutil el | findstr /v Security | for /f %L in (more) do wevtutil cl %L 2>nul',
                  requires_admin=True, timeout=60,
                  category="🧹 Dọn dẹp", risk="safe", estimated_time="< 1 phút",
-                 feasibility_check=_admin_only,
-                 undo_script="Write-Output 'Event Logs da xoa khong the khoi phuc.'"),
+                 feasibility_check=_admin_only),
 
         PsAction("cleanup_thumbnail_cache",
                  "🧹 Xóa Thumbnail Cache",
@@ -146,8 +141,7 @@ Start-Process explorer
 """,
                  requires_admin=False, timeout=30,
                  category="🧹 Dọn dẹp", risk="safe", estimated_time="< 30 giây",
-                 feasibility_check=_need_ps,
-                 undo_script="Write-Output 'Thumbnail cache tu tao lai khi duyet file.'"),
+                 feasibility_check=_need_ps),
 
         PsAction("cleanup_font_cache",
                  "🧹 Rebuild Font Cache",
@@ -164,8 +158,7 @@ Start-Service FontCache -EA SilentlyContinue
 """,
                  requires_admin=True, timeout=30,
                  category="🧹 Dọn dẹp", risk="safe", estimated_time="< 30 giây",
-                 feasibility_check=_admin_only,
-                 undo_script="Write-Output 'Font Cache se tu rebuild.'"),
+                 feasibility_check=_admin_only),
 
         # ─── ⚡ HIỆU NĂNG ─────────────────────────────────────
 
@@ -533,8 +526,7 @@ reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Search" /v CortanaEnable
                   "sfc /scannow",
                   requires_admin=True, timeout=1200,
                   category="🛠 Sửa hệ thống", risk="safe", estimated_time="5-20 phút",
-                  feasibility_check=_admin_only,
-                  undo_script="Write-Output 'SFC la cong cu sua chua — khong can hoan tac.'"),
+                  feasibility_check=_admin_only),
 
         CmdAction("dism_restore",
                   "🛠 DISM /RestoreHealth",
@@ -542,8 +534,7 @@ reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Search" /v CortanaEnable
                   "dism /online /cleanup-image /restorehealth",
                   requires_admin=True, timeout=1800,
                   category="🛠 Sửa hệ thống", risk="safe", estimated_time="15-40 phút",
-                  feasibility_check=_admin_only,
-                  undo_script="Write-Output 'DISM Restore la cong cu sua chua — khong can hoan tac.'"),
+                  feasibility_check=_admin_only),
 
         CmdAction("wu_reset",
                   "🔄 Reset Windows Update components",
@@ -565,8 +556,7 @@ reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Search" /v CortanaEnable
                   "ipconfig /flushdns",
                   requires_admin=False, timeout=15,
                   category="🌐 Mạng", risk="safe", estimated_time="< 5 giây",
-                  feasibility_check=_no_check,
-                  undo_script="Write-Output 'DNS cache tu tich luy lai — khong can hoan tac.'"),
+                  feasibility_check=_no_check),
 
         PsAction("tcp_autotuning",
                  "📶 Tối ưu TCP AutoTuning",

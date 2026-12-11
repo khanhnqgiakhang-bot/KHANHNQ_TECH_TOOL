@@ -95,6 +95,10 @@ class OptAction:
     def run(self, log_fn: Callable[[str], None]) -> bool:
         raise NotImplementedError
 
+    def describe(self) -> list[str]:
+        """Cac lenh se chay (dung cho che do chay thu, khong thuc thi)."""
+        return []
+
     def revert(self, log_fn: Callable[[str], None]) -> bool:
         if not self.can_revert:
             log_fn("Hanh dong nay khong ho tro hoan tac.")
@@ -132,6 +136,10 @@ class CmdAction(OptAction):
         self.cmd_args = cmd_args   # str or list - handled in run()
         self.timeout  = timeout
 
+    def describe(self) -> list[str]:
+        c = self.cmd_args
+        return [c if isinstance(c, str) else " ".join(str(a) for a in c)]
+
     def run(self, log_fn: Callable[[str], None]) -> bool:
         if isinstance(self.cmd_args, str):
             log_fn(f"$ {self.cmd_args[:80]}")
@@ -160,6 +168,9 @@ class PsAction(OptAction):
         fb = cmd_fallback if cmd_fallback is not None else cmd_fallback_args
         self.cmd_fallback = fb or ""
         self.timeout      = timeout
+
+    def describe(self) -> list[str]:
+        return ["PS> " + ln.strip() for ln in self.script.strip().splitlines() if ln.strip()]
 
     def run(self, log_fn: Callable[[str], None]) -> bool:
         log_fn("PS> " + self.script.replace("\n", " ")[:80] + "...")

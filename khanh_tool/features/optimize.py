@@ -112,6 +112,14 @@ class OptimizeMixin:
         self._btn(bot, "Chọn tất cả", self._opt_select_all)
         self._btn(bot, "↩ Hoàn tác mục đã chọn", self._opt_run_undo_all_selected, side=tk.RIGHT)
         self._btn(bot, "🚀 Chạy tối ưu", self._opt_run_selected, accent=True, side=tk.RIGHT)
+        self._opt_dry_var = tk.BooleanVar(value=False)
+        self._opt_rp_var = tk.BooleanVar(value=True)
+        for text, var in (("Chạy thử (không thực thi)", self._opt_dry_var),
+                          ("Tạo điểm khôi phục", self._opt_rp_var)):
+            tk.Checkbutton(bot, text=text, variable=var,
+                           bg=C["panel"], fg=C["text"], selectcolor=C["card"],
+                           activebackground=C["panel"], activeforeground=C["text"],
+                           font=self._fd).pack(side=tk.RIGHT, padx=self._px(4))
 
     def _opt_set_category(self, name: str):
         self._opt_cat_var.set(name)
@@ -340,6 +348,9 @@ class OptimizeMixin:
         if not selected:
             messagebox.showwarning("Chưa chọn", "Chưa chọn mục nào để tối ưu!")
             return
+        if self._opt_dry_var.get():
+            self._opt_run_bg(lambda: self._opt_dry_run(selected))
+            return
 
         need_admin = [a.title for a in selected if a.requires_admin]
         if need_admin and not is_admin():
@@ -356,6 +367,21 @@ class OptimizeMixin:
             self.log(self.log_opt, f"🚀 Bắt đầu tối ưu: {len(selected)} mục")
             ok = fail = skip = 0
             start = time.time()
+
+            if self._opt_rp_var.get() and is_admin():
+                self.log(self.log_opt, "  🛡 Đang tạo điểm khôi phục hệ thống…")
+                try:
+                    from khanh_tool.services import system_svc
+                    rp_ok = system_svc.create_restore_point("KhanhTool: Toi uu Windows")
+                except Exception:
+                    rp_ok = False
+                self.log(self.log_opt, "  ✅ Đã tạo điểm khôi phục" if rp_ok else
+                         "  ⚠ Không tạo được điểm khôi phục (System Restore tắt, "
+                         "hoặc Windows giới hạn 1 điểm/24h) — vẫn tiếp tục")
+                session_record("optimize", "Tạo điểm khôi phục",
+                               "success" if rp_ok else "warning")
+            elif self._opt_rp_var.get():
+                self.log(self.log_opt, "  ⚠ Cần quyền Admin để tạo điểm khôi phục — bỏ qua")
 
             # Snapshot important registry keys
             try:
@@ -411,6 +437,23 @@ class OptimizeMixin:
             self.root.after(0, lambda: messagebox.showinfo("Tối ưu hoàn tất", f"Thành công: {ok}\nBỏ qua: {skip}\nThất bại: {fail}\n\n{'Khởi động lại máy để áp dụng đầy đủ.' if ok else ''}"))
 
         self._opt_run_bg(task)
+
+    def _opt_dry_run(self, selected):
+        """Chỉ liệt kê lệnh sẽ chạy, không thực thi gì."""
+        self._clear_log(self.log_opt)
+        self.log(self.log_opt, f"🧪 CHẠY THỬ: {len(selected)} mục — không thay đổi gì trên máy")
+        admin = is_admin()
+        for i, act in enumerate(selected, 1):
+            self.log(self.log_opt, "─" * 56)
+            risk = OptAction.RISK_LABELS.get(act.risk, act.risk)
+            self.log(self.log_opt, f"[{i}/{len(selected)}] {act.title}  ({act.category} · {risk})")
+            if act.requires_admin and not admin:
+                self.log(self.log_opt, "  ⏭ Sẽ bị bỏ qua: cần Admin")
+            for line in act.describe()[:20] or ["(không có mô tả lệnh)"]:
+                self.log(self.log_opt, f"  {line[:160]}")
+            self.log(self.log_opt, "  ↩ Có thể hoàn tác" if act.can_revert else "  ⚠ Không hỗ trợ hoàn tác")
+        self.log(self.log_opt, "═" * 56)
+        self.log(self.log_opt, "🧪 Kết thúc chạy thử. Bỏ chọn 'Chạy thử' để thực thi thật.")
 
     # ── Undo ────────────────────────────────────────────────────────────
     def _opt_run_undo(self, act: OptAction):
