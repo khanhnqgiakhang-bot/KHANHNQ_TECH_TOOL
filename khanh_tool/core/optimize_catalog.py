@@ -19,9 +19,10 @@ from pathlib import Path
 
 def optimize_catalog() -> list[OptAction]:
     """
-    36 action tối ưu — action nào đảo ngược được thì có undo_cmd/undo_script; mục xóa dữ liệu/sửa chữa thì không (nút Hoàn tác ẩn).
+    33 action tối ưu — action nào đảo ngược được thì có undo_cmd/undo_script; mục xóa dữ liệu/sửa chữa thì không (nút Hoàn tác ẩn).
     Phân nhóm: 🧹 Dọn dẹp | ⚡ Hiệu năng | 🛡 Privacy | 🔧 Dịch vụ
-               🗑 Debloat | 🛠 Sửa hệ thống | 🌐 Mạng
+               🗑 Debloat | 🌐 Mạng
+    (SFC/DISM/reset Windows Update nằm ở tab Sửa Windows, không lặp lại ở đây.)
     """
 
     # ── Feasibility helpers ──────────────────────────────────────
@@ -518,36 +519,6 @@ reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Search" /v CortanaEnable
                  undo_cmd=(r'reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search" /v AllowCortana /f & '
                            r'reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Search" /v CortanaEnabled /t REG_DWORD /d 1 /f')),
 
-        # ─── 🛠 SỬA HỆ THỐNG ────────────────────────────────
-
-        CmdAction("sfc_scan",
-                  "🔍 SFC /scannow",
-                  "Quét và sửa file Windows bị hỏng.",
-                  "sfc /scannow",
-                  requires_admin=True, timeout=1200,
-                  category="🛠 Sửa hệ thống", risk="safe", estimated_time="5-20 phút",
-                  feasibility_check=_admin_only),
-
-        CmdAction("dism_restore",
-                  "🛠 DISM /RestoreHealth",
-                  "Sửa Windows image từ Windows Update — cần Internet.",
-                  "dism /online /cleanup-image /restorehealth",
-                  requires_admin=True, timeout=1800,
-                  category="🛠 Sửa hệ thống", risk="safe", estimated_time="15-40 phút",
-                  feasibility_check=_admin_only),
-
-        CmdAction("wu_reset",
-                  "🔄 Reset Windows Update components",
-                  "Dừng WU services, xóa SoftwareDistribution, khởi động lại.",
-                  (r'net stop wuauserv & net stop cryptSvc & net stop bits & net stop msiserver & '
-                   r'rmdir /s /q "C:\Windows\SoftwareDistribution" & '
-                   r'rmdir /s /q "C:\Windows\System32\catroot2" & '
-                   r'net start wuauserv & net start cryptSvc & net start bits & net start msiserver'),
-                  requires_admin=True, timeout=120,
-                  category="🛠 Sửa hệ thống", risk="warn", estimated_time="1-3 phút",
-                  feasibility_check=_admin_only,
-                  undo_cmd=r'net start wuauserv & net start cryptSvc & net start bits & net start msiserver'),
-
         # ─── 🌐 MẠNG ──────────────────────────────────────────
 
         CmdAction("flush_dns",
@@ -670,14 +641,5 @@ OPT_PRESETS: list[dict] = [
                     "set_high_perf", "disable_hibernate", "disable_fast_startup",
                     "ntfs_last_access", "visual_best_perf", "disable_search_indexing",
                     "disable_telemetry", "disable_diagtrack_svc", "debloat_light"],
-    },
-    {
-        "key": "repair", "icon": "🛠", "title": "Sửa lỗi hệ thống",
-        "short": "Máy chập chờn, update lỗi — SFC + DISM + reset WU",
-        "desc": ("Quét và sửa file hệ thống (DISM RestoreHealth rồi SFC), reset thành "
-                 "phần Windows Update, xoá cache DNS. Mất thời gian, cần Internet "
-                 "cho DISM; nên khởi động lại máy sau khi xong."),
-        "time": "20-40 phút",
-        "actions": ["dism_restore", "sfc_scan", "wu_reset", "flush_dns"],
     },
 ]

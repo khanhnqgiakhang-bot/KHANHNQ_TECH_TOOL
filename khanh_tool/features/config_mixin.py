@@ -88,35 +88,24 @@ class ConfigMixin:
         f, bot = self._scrollable(tab, bot)
         px = self._px
 
-        # ── Feasibility bar (full width) ─────────────────────────
-        fb_frame = tk.Frame(f, bg=C["card"], relief=tk.FLAT, bd=0)
-        fb_frame.pack(fill=tk.X, padx=px(6), pady=(px(6), 0))
-        tk.Label(fb_frame, text="🔍 Kiểm tra khả thi:", bg=C["card"],
-                 fg=C["text_dim"], font=self._fd).pack(side=tk.LEFT, padx=px(6))
+        from khanh_tool.ui.widgets_lib.list_detail import ListDetail
         self._cfg_feasibility_lbl = tk.StringVar(value="Chưa quét — nhấn [Quét khả thi] để kiểm tra")
-        tk.Label(fb_frame, textvariable=self._cfg_feasibility_lbl,
-                 bg=C["card"], fg="#fbbf24", font=self._fd,
-                 wraplength=700, justify=tk.LEFT).pack(side=tk.LEFT, padx=px(4))
-        self._btn(fb_frame, "🔍 Quét khả thi", self._cfg_run_feasibility, accent=True)
-
-        # ── 2-column master container ────────────────────────────
-        cols = tk.Frame(f, bg=C["bg"])
-        cols.pack(fill=tk.BOTH, expand=True, padx=px(4), pady=px(4))
-        cols.columnconfigure(0, weight=1)
-        cols.columnconfigure(1, weight=1)
-
-        # ══════════════════════════════════════════════════════════
-        # CỘT TRÁI
-        # ══════════════════════════════════════════════════════════
-        lf_left = tk.LabelFrame(
-            cols, text="  ⚙ HỆ THỐNG & BẢO MẬT  ",
-            bg=C["panel"], fg="#86efac",
-            font=self._flb, bd=2, relief=tk.GROOVE, labelanchor="n")
-        lf_left.grid(row=0, column=0, sticky="nsew",
-                     padx=(px(2), px(3)), pady=px(4))
+        ld = ListDetail(self, f, "Cấu hình",
+                        "Thiết lập Windows sau khi cài, bảo mật, giao diện và tài khoản",
+                        log_color="#fbbf24",
+                        header_extra=lambda h: self._btn(h, "🔍 Quét khả thi",
+                                                         self._cfg_run_feasibility,
+                                                         accent=True, side=tk.RIGHT))
+        tk.Label(ld.header.winfo_children()[0], textvariable=self._cfg_feasibility_lbl,
+                 bg=C["panel"], fg=C["warning"], font=self._fd,
+                 wraplength=px(640), justify=tk.LEFT).pack(anchor="w")
+        # Một log chung — handler cũ vẫn dùng log_cfg / log_cfg_right
+        self.log_cfg = self.log_cfg_right = ld.log
+        for _t in ('⚡ Sau cài Win', '🛡 Bảo mật & Riêng tư', '🚀 Hiệu năng & Giao diện', '👤 Tài khoản'):
+            ld.tab(_t)
 
         # ── Nhóm 1: Bảo mật & Tường lửa ─────────────────────────
-        grp_sec = self._section(lf_left, "🛡 Bảo mật & Tường lửa")
+        grp_sec = ld.item('Bảo mật', 'Tường lửa, UAC, SmartScreen', 'Chọn Bật/Tắt cho từng mục rồi Áp dụng. Đọc trạng thái để xem cấu hình hiện tại. UAC cần khởi động lại.', tab='🛡 Bảo mật & Riêng tư')
         SEC_OPTS = [
             ("Tường lửa (mọi profile):",            self._fw_firewall_var),
             ("UAC (cần restart):",                   self._fw_uac_var),
@@ -142,7 +131,7 @@ class ConfigMixin:
                                 self._cfg_read_security)
 
         # ── Nhóm 2: Privacy ──────────────────────────────────────
-        grp_priv = self._section(lf_left, "🔒 Quyền riêng tư (Privacy)")
+        grp_priv = ld.item('Riêng tư', 'Quyền riêng tư', 'Tắt thu thập dữ liệu, quảng cáo và gợi ý của Windows.', tab='🛡 Bảo mật & Riêng tư')
         PRIV_CHECKS = [
             ("📡 Tắt Telemetry / Diagnostic data", self._cfg_telemetry_var),
             ("🆔 Tắt Advertising ID (ADID)",        self._cfg_adid_var),
@@ -172,7 +161,7 @@ class ConfigMixin:
                                  self._cfg_apply_privacy, accent=True, side=tk.RIGHT)
 
         # ── Nhóm 3: Windows Update ───────────────────────────────
-        grp_wu = self._section(lf_left, "🔄 Windows Update")
+        grp_wu = ld.item('Cập nhật', 'Windows Update', 'Chế độ cập nhật, chia sẻ update P2P và tự cài driver qua Windows Update.', tab='🛡 Bảo mật & Riêng tư')
         r_wu1 = self._row(grp_wu, pady=px(4))
         tk.Label(r_wu1, text="Chế độ Update:", bg=C["panel"],
                  fg=C["text"], font=self._fn).pack(side=tk.LEFT)
@@ -200,7 +189,7 @@ class ConfigMixin:
                                self._cfg_read_wu)
 
         # ── Nhóm 4: Đổi tên / Workgroup ─────────────────────────
-        grp_id = self._section(lf_left, "👤 Danh tính máy")
+        grp_id = ld.item('Máy', 'Danh tính máy', 'Tên máy, workgroup và thông tin chủ sở hữu.', tab='👤 Tài khoản')
         r4a = self._row(grp_id, pady=px(4))
         tk.Label(r4a, text="User hiện tại:", bg=C["panel"],
                  fg=C["text_dim"], font=self._fn).pack(side=tk.LEFT)
@@ -224,7 +213,7 @@ class ConfigMixin:
         self._entry(r4b, self._cfg_wg_var, width=10)
         self._btn(r4b, "🏢 Đặt WG", self._cfg_set_workgroup)
         # -- Khoa mat khau mo tool ------------------------------------------------
-        grp_app_pw = self._section(lf_left, "🔒 Khóa mật khẩu mở tool")
+        grp_app_pw = ld.item('Tool', 'Khoá mật khẩu mở tool', 'Đặt mật khẩu để mở KHANHNQ Tool trên máy này.', tab='👤 Tài khoản')
         r_apw = self._row(grp_app_pw, pady=px(4))
         tk.Label(r_apw, text="Mật khẩu:", bg=C["panel"], fg=C["text"], font=self._fn).pack(side=tk.LEFT)
         self._app_pw_var = tk.StringVar()
@@ -247,7 +236,7 @@ class ConfigMixin:
 
 
         # ── Nhóm 5: Mật khẩu ─────────────────────────────────────
-        grp_pw = self._section(lf_left, "🔐 Mật khẩu Local User")
+        grp_pw = ld.item('Tài khoản Windows', 'Mật khẩu Local User', 'Đặt hoặc xoá mật khẩu tài khoản Windows cục bộ.', tab='👤 Tài khoản')
         r5a = self._row(grp_pw, pady=px(4))
         tk.Label(r5a, text="User:", bg=C["panel"], fg=C["text"],
                  font=self._fn).pack(side=tk.LEFT)
@@ -280,21 +269,9 @@ class ConfigMixin:
         self._btn(r5b, "🗑 Xóa mật khẩu", self._cfg_remove_password,
                   danger=True, side=tk.RIGHT)
 
-        # Log cột trái (vàng)
-        self.log_cfg = self._log_widget(lf_left, color="#fbbf24", height=9)
-
-        # ══════════════════════════════════════════════════════════
-        # CỘT PHẢI
-        # ══════════════════════════════════════════════════════════
-        lf_right = tk.LabelFrame(
-            cols, text="  🚀 HIỆU NĂNG & GIAO DIỆN  ",
-            bg=C["panel"], fg="#fdba74",
-            font=self._flb, bd=2, relief=tk.GROOVE, labelanchor="n")
-        lf_right.grid(row=0, column=1, sticky="nsew",
-                      padx=(px(3), px(2)), pady=px(4))
 
         # ── Nhóm 6: Thiết lập nhanh sau cài Windows ──────────────
-        grp_quick = self._section(lf_right, "⚡ Thiết lập nhanh sau cài Windows")
+        grp_quick = ld.item('Sau khi cài Windows', 'Thiết lập nhanh', 'Các chỉnh sửa hay làm ngay sau khi cài Win: múi giờ VN, định dạng ngày, Explorer, bàn phím…', tab='⚡ Sau cài Win')
         QUICK_CHECKS = [
             ("🕐 GMT+7 + định dạng dd/MM/yyyy",      self._cfg_tz_var),
             ("🕒 Đồng hồ 24h",                        self._cfg_24h_var),
@@ -324,7 +301,7 @@ class ConfigMixin:
                                   self._cfg_apply_quick, accent=True, side=tk.RIGHT)
 
         # ── Nhóm 7: Hiệu năng hệ thống ───────────────────────────
-        grp_perf = self._section(lf_right, "⚡ Hiệu năng hệ thống")
+        grp_perf = ld.item('Hiệu năng', 'Hiệu năng hệ thống', 'Mục màu đỏ giảm bảo mật — chỉ bật khi hiểu rõ. Tối ưu sâu hơn ở tab Tối ưu.', tab='🚀 Hiệu năng & Giao diện')
         PERF_CHECKS = [
             ("🚀 Best Performance visuals (tắt hiệu ứng)", self._cfg_visual_var),
             ("🗂 Tắt NTFS Last Access Timestamp",           self._cfg_ntu_var),
@@ -357,7 +334,7 @@ class ConfigMixin:
                                  self._cfg_apply_perf, accent=True, side=tk.RIGHT)
 
         # ── Nhóm 8: Thời gian Ngủ / Màn hình ────────────────────
-        grp_pwr = self._section(lf_right, "🌙 Ngủ & Tắt màn hình (phút, 0 = không)")
+        grp_pwr = ld.item('Sau khi cài Windows', 'Ngủ & tắt màn hình', 'Thời gian tính bằng phút, 0 = không bao giờ. AC = cắm sạc, Pin = chạy pin.', tab='⚡ Sau cài Win')
         rsl = self._row(grp_pwr, pady=px(4))
         for lbl, var in [
             ("Ngủ AC:", self._slp_ac_var),
@@ -388,7 +365,7 @@ class ConfigMixin:
                                 accent=True, side=tk.RIGHT)
 
         # ── Nhóm 9: Giao diện & Hiển thị ─────────────────────────
-        grp_disp = self._section(lf_right, "🖥 Giao diện & Hiển thị")
+        grp_disp = ld.item('Giao diện', 'Giao diện & hiển thị', 'Tỉ lệ DPI, theme sáng/tối và các tuỳ chọn taskbar, hiệu ứng.', tab='🚀 Hiệu năng & Giao diện')
         r_d1 = self._row(grp_disp, pady=px(4))
         tk.Label(r_d1, text="DPI Scale:", bg=C["panel"],
                  fg=C["text"], font=self._fn).pack(side=tk.LEFT)
@@ -420,7 +397,7 @@ class ConfigMixin:
                                  self._cfg_read_display)
 
         # ── Nhóm 10: Regional / Ngôn ngữ ─────────────────────────
-        grp_reg = self._section(lf_right, "🌏 Regional & Ngôn ngữ")
+        grp_reg = ld.item('Sau khi cài Windows', 'Vùng & ngôn ngữ', 'Định dạng số, ngày giờ và ngôn ngữ hiển thị.', tab='⚡ Sau cài Win')
         r_r1 = self._row(grp_reg, pady=px(4))
         tk.Label(r_r1, text="Locale:", bg=C["panel"],
                  fg=C["text"], font=self._fn).pack(side=tk.LEFT)
@@ -446,15 +423,11 @@ class ConfigMixin:
         b_reg_read  = self._btn(r_r3, "📋 Đọc Regional",
                                 self._cfg_read_regional)
 
-        # Log cột phải (cam)
-        self.log_cfg_right = self._log_widget(lf_right, color="#fdba74", height=9)
-        # Alias: các handler dùng log_cfg_right nếu là right-col action
-        # log_cfg (vàng) là default cho cột trái
+        ld.finish()
 
         # ── Bottom bar ────────────────────────────────────────────
         self._btn(bot, "🗑 Xóa Log",
-                  lambda: [self._clear_log(self.log_cfg),
-                           self._clear_log(self.log_cfg_right)])
+                  lambda: self._clear_log(self.log_cfg))
         self._btn(bot, "🚀 ÁP DỤNG TẤT CẢ",
                   self._cfg_apply_all, accent=True, side=tk.RIGHT)
 

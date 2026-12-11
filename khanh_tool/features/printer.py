@@ -114,43 +114,23 @@ class PrinterMixin:
         """
         f, bot = self._scrollable(tab, bot)
         px = self._px
+        from khanh_tool.ui.widgets_lib.list_detail import ListDetail
 
-        # ── Feasibility / Status bar ──────────────────────────────
-        fsb = tk.Frame(f, bg=C["card"])
-        fsb.pack(fill=tk.X, padx=px(6), pady=(px(6), 0))
-        tk.Label(fsb, text="🖨 Trạng thái:", bg=C["card"],
-                 fg=C["text_dim"], font=self._fd).pack(side=tk.LEFT, padx=px(6))
         self._print_status_var = tk.StringVar(
             value="Chưa chẩn đoán — nhấn [🔍 Chẩn đoán] để quét")
-        tk.Label(fsb, textvariable=self._print_status_var,
-                 bg=C["card"], fg="#fbbf24", font=self._fd,
-                 wraplength=560, justify=tk.LEFT).pack(side=tk.LEFT, padx=px(4))
-        self._btn(fsb, "🔍 Chẩn đoán tự động", self._print_diagnose, accent=True)
-        self._btn(fsb, "📋 Liệt kê máy in",    self._print_list_printers)
 
-        # ── 2 cột chính ───────────────────────────────────────────
-        cols = tk.Frame(f, bg=C["bg"])
-        cols.pack(fill=tk.BOTH, expand=True, padx=px(4), pady=px(4))
-        cols.columnconfigure(0, weight=1)
-        cols.columnconfigure(1, weight=1)
+        def _head(h):
+            self._btn(h, "📋 Liệt kê máy in", self._print_list_printers, side=tk.RIGHT)
+            self._btn(h, "🔍 Chẩn đoán tự động", self._print_diagnose, accent=True, side=tk.RIGHT)
 
-        lf_left  = tk.LabelFrame(cols, text="  🔴 LỖI THƯỜNG GẶP  ",
-                                  bg=C["panel"], fg="#f87171",
-                                  font=self._fnb, bd=2, relief=tk.GROOVE,
-                                  labelanchor="n")
-        lf_left.grid(row=0, column=0, sticky="nsew",
-                     padx=(px(2), px(3)), pady=px(4))
-
-        lf_right = tk.LabelFrame(cols, text="  🔧 CÔNG CỤ & TIỆN ÍCH  ",
-                                  bg=C["panel"], fg="#60a5fa",
-                                  font=self._fnb, bd=2, relief=tk.GROOVE,
-                                  labelanchor="n")
-        lf_right.grid(row=0, column=1, sticky="nsew",
-                      padx=(px(3), px(2)), pady=px(4))
-
-        # ════════════════════════════════════════════════════════
-        # CỘT TRÁI — Lỗi phổ biến (mã hex + lỗi mô tả)
-        # ════════════════════════════════════════════════════════
+        ld = ListDetail(self, f, "Máy in",
+                        "Sửa lỗi in theo mã lỗi hoặc triệu chứng, quản lý spooler và driver",
+                        log_color="#fbbf24", header_extra=_head)
+        self.log_print = ld.log
+        tk.Label(ld.header.winfo_children()[0], textvariable=self._print_status_var,
+                 bg=C["panel"], fg=C["warning"], font=self._fd,
+                 wraplength=px(560), justify=tk.LEFT).pack(anchor="w")
+        R = lambda box: self._row(box, pady=px(4))
 
         FIXES = [
             # (mã lỗi, màu badge, mô tả ngắn, mô tả chi tiết, handler, requires_admin)
@@ -235,146 +215,67 @@ class PrinterMixin:
              self._print_fix_slow, False),
         ]
 
-        # Grid 2 cột trong lf_left
-        fix_grid = tk.Frame(lf_left, bg=C["panel"])
-        fix_grid.pack(fill=tk.BOTH, padx=px(4), pady=px(4))
-        fix_grid.columnconfigure(0, weight=1)
-        fix_grid.columnconfigure(1, weight=1)
+        ld.tab("🔴 Lỗi thường gặp")
+        for code, _color, short, detail, handler, need_admin in FIXES:
+            is_hex = code.startswith("0x")
+            box = ld.item("Theo mã lỗi" if is_hex else "Theo triệu chứng",
+                          short if is_hex else code,
+                          (f"{code} — {detail}" if is_hex else f"{short}. {detail}")
+                          + ("\n🔒 Cần quyền Administrator." if need_admin else ""),
+                          tag=code if is_hex else "", tag_color="text_dim")
+            self._btn(R(box), "▶ Sửa ngay", handler, accent=True)
+        box = ld.item("Tất cả", "Sửa tổng hợp (All-in-One)",
+                      "Chạy lần lượt các bản sửa phổ biến: RPC, firewall, spooler, registry. "
+                      "Dùng khi không rõ mã lỗi.", tag="khuyến nghị", tag_color="success")
+        r = R(box)
+        self._btn(r, "🔄 Fix All-in-One", self._print_fix_all, accent=True)
+        self._btn(r, "🖨 In Test Page", self._print_test_page)
 
-        for i, (code, badge_color, short, detail, handler, need_admin) in enumerate(FIXES):
-            r, c = divmod(i, 2)
-            cell = tk.Frame(fix_grid, bg=C["card"],
-                            highlightthickness=1, highlightbackground=C["border"])
-            cell.grid(row=r, column=c, padx=px(3), pady=px(3), sticky="nsew")
-            fix_grid.rowconfigure(r, weight=1)
+        ld.tab("🔄 Spooler")
+        for title, cmd, tip in [
+            ("Khởi động lại Spooler", self._print_restart_spooler, "Dừng và khởi động lại dịch vụ Print Spooler."),
+            ("Xoá hàng đợi in", self._print_clear_spool, "Dừng spooler → xoá *.spl / *.shd → chạy lại. Lệnh in đang chờ sẽ mất."),
+            ("Reset USB Monitor", self._print_reset_usb, "Xoá registry USB Monitor — sửa lỗi mất cổng USB."),
+            ("Xem hàng đợi", self._print_show_queue, "Danh sách lệnh in đang chờ."),
+            ("Kiểm tra Spooler", self._print_check_spooler, "Trạng thái và cấu hình dịch vụ Spooler."),
+        ]:
+            self._btn(R(ld.item("Print Spooler", title, tip)), "▶ Chạy", cmd, accent=True)
 
-            # Badge màu theo mức độ
-            badge_bar = tk.Frame(cell, bg=badge_color, height=px(3))
-            badge_bar.pack(fill=tk.X)
-
-            head = tk.Frame(cell, bg=C["card"])
-            head.pack(fill=tk.X, padx=px(8), pady=(px(4), 0))
-            tk.Label(head, text=code, font=self._fnb,
-                     bg=C["card"], fg=badge_color).pack(side=tk.LEFT)
-            if need_admin:
-                tk.Label(head, text="🔒", font=self._fd,
-                         bg=C["card"], fg="#93c5fd").pack(side=tk.RIGHT)
-
-            tk.Label(cell, text=short, font=self._fnb,
-                     bg=C["card"], fg=C["text"],
-                     anchor=tk.W, wraplength=220).pack(
-                         fill=tk.X, padx=px(8))
-            tk.Label(cell, text=detail, font=self._fd,
-                     bg=C["card"], fg=C["text_dim"],
-                     anchor=tk.W, wraplength=220,
-                     justify=tk.LEFT).pack(fill=tk.X, padx=px(8))
-
-            tk.Button(cell, text="▶ Fix ngay",
-                      command=handler,
-                      bg=C["accent"], fg="#ffffff",
-                      activebackground="#6d28d9",
-                      activeforeground="#ffffff",
-                      font=self._fnb, relief=tk.FLAT,
-                      cursor="hand2", padx=8, pady=3
-                      ).pack(fill=tk.X, padx=px(8), pady=px(6))
-
-        # ════════════════════════════════════════════════════════
-        # CỘT PHẢI — Tiện ích + Driver + Công cụ Windows
-        # ════════════════════════════════════════════════════════
-
-        # ── Nhóm 1: Tiện ích Spooler ─────────────────────────
-        grp_sp = self._section(lf_right, "🔄 Tiện Ích Print Spooler")
-        SPOOLER_BTNS = [
-            ("🔄 Restart Spooler",       self._print_restart_spooler,
-             "Dừng và khởi động lại Print Spooler"),
-            ("🗑 Xóa hàng đợi in",       self._print_clear_spool,
-             "Stop spooler → xóa *.spl / *.shd → start lại"),
-            ("🔌 Reset USB Monitor",     self._print_reset_usb,
-             "Xóa USB Monitor registry — sửa lỗi mất port USB"),
-            ("📊 Xem hàng đợi hiện tại", self._print_show_queue,
-             "Hiện danh sách lệnh in đang chờ"),
-            ("🔍 Kiểm tra Spooler",      self._print_check_spooler,
-             "Xem trạng thái và cấu hình Spooler service"),
-        ]
-        for lbl, cmd, tip in SPOOLER_BTNS:
-            row = self._row(grp_sp, pady=px(2))
-            tk.Button(row, text=lbl, command=cmd,
-                      bg=C["card"], fg=C["text"],
-                      activebackground=C["accent"],
-                      activeforeground="#ffffff",
-                      font=self._fn, relief=tk.FLAT,
-                      cursor="hand2", anchor=tk.W,
-                      padx=6, pady=3, width=28).pack(side=tk.LEFT)
-            tk.Label(row, text=tip, font=self._fd,
-                     bg=C["panel"], fg=C["text_dim"],
-                     anchor=tk.W).pack(side=tk.LEFT, padx=px(4))
-
-        # ── Nhóm 2: Quản lý Driver ───────────────────────────
-        grp_drv = self._section(lf_right, "💿 Quản Lý Driver Máy In")
-
-        r_drv0 = self._row(grp_drv, pady=px(4))
-        tk.Label(r_drv0, text="Tên máy in:", bg=C["panel"],
-                 fg=C["text_dim"], font=self._fd).pack(side=tk.LEFT)
+        ld.tab("💿 Driver")
         self._print_name_var = tk.StringVar()
-        tk.Entry(r_drv0, textvariable=self._print_name_var,
-                 bg="#2a2f4a", fg="#ffffff",
-                 insertbackground="#ffffff", width=24, font=self._fn,
-                 relief="flat", highlightthickness=1,
-                 highlightbackground=C["border"],
-                 highlightcolor=C["accent"]).pack(side=tk.LEFT, padx=px(4))
-        self._btn(r_drv0, "📋 Lấy danh sách", self._print_fill_names)
 
-        DRIVER_BTNS = [
-            ("🗑 Xóa driver 1 máy in",   self._print_remove_one_driver,
-             "Gỡ driver của máy in đã chọn"),
-            ("🧹 Xóa FULL Driver Store",  self._print_clean_all,
-             "Xóa TẤT CẢ driver printer — dùng khi cài lại liên tục"),
-            ("📥 Cài driver từ INF",      self._print_install_inf,
-             "Chọn file .inf để cài driver"),
-            ("🔁 Reinstall máy in",       self._print_reinstall_printer,
-             "Xóa + tự add lại máy in theo tên đã nhập"),
-            ("📋 Liệt kê tất cả driver",  self._print_list_drivers,
-             "Hiện danh sách driver trong DriverStore"),
-        ]
-        for lbl, cmd, tip in DRIVER_BTNS:
-            row = self._row(grp_drv, pady=px(2))
-            tk.Button(row, text=lbl, command=cmd,
-                      bg=C["card"], fg=C["text"],
-                      activebackground="#b45309",
-                      activeforeground="#ffffff",
-                      font=self._fn, relief=tk.FLAT,
-                      cursor="hand2", anchor=tk.W,
-                      padx=6, pady=3, width=28).pack(side=tk.LEFT)
-            tk.Label(row, text=tip, font=self._fd,
-                     bg=C["panel"], fg=C["text_dim"],
-                     anchor=tk.W).pack(side=tk.LEFT, padx=px(4))
+        def _name_row(box):
+            r = R(box)
+            self._label(r, "Tên máy in:")
+            self._entry(r, self._print_name_var, width=24)
+            self._btn(r, "📋 Lấy danh sách", self._print_fill_names)
 
-        # ── Nhóm 3: Cài thêm driver phổ biến ────────────────
-        grp_inst = self._section(lf_right, "📦 Cài Nhanh Driver Phổ Biến")
-        r_inst0 = self._row(grp_inst, pady=px(2))
-        tk.Label(r_inst0,
-                 text="Mở trang web tải driver chính hãng:",
-                 bg=C["panel"], fg=C["text_dim"], font=self._fd).pack(
-                     side=tk.LEFT, padx=px(4))
-        DRIVER_LINKS = [
+        for title, cmd, tip, need_name, tag in [
+            ("Xoá driver 1 máy in", self._print_remove_one_driver, "Gỡ driver của máy in đã chọn.", True, ""),
+            ("Cài lại máy in", self._print_reinstall_printer, "Xoá rồi tự thêm lại máy in theo tên đã nhập.", True, ""),
+            ("Cài driver từ INF", self._print_install_inf, "Chọn file .inf để cài driver.", False, ""),
+            ("Liệt kê driver", self._print_list_drivers, "Danh sách driver máy in trong DriverStore.", False, ""),
+            ("Xoá toàn bộ Driver Store", self._print_clean_all,
+             "Xoá TẤT CẢ driver máy in — dùng khi cài lại mãi không được.", False, "không hoàn tác"),
+        ]:
+            box = ld.item("Driver máy in", title, tip, tag=tag)
+            if need_name:
+                _name_row(box)
+            self._btn(R(box), "▶ Chạy", cmd, accent=True)
+
+        box = ld.item("Tải driver", "Trang driver chính hãng",
+                      "Mở trang tải driver của hãng trong trình duyệt.")
+        r = R(box)
+        for brand, url in [
             ("Canon",  "https://www.canon.com.vn/support/consumer_products/products/printers/"),
             ("HP",     "https://support.hp.com/vn-vi/drivers/printers"),
             ("Epson",  "https://www.epson.com.vn/en/support"),
             ("Brother","https://support.brother.com/g/b/productsearch.aspx"),
-        ]
-        r_inst1 = self._row(grp_inst, pady=(0, px(4)))
-        for brand, url in DRIVER_LINKS:
-            tk.Button(r_inst1, text=f"🌐 {brand}",
-                      command=lambda u=url: self._print_open_url(u),
-                      bg="#1e3a5f", fg="#93c5fd",
-                      activebackground="#1e40af",
-                      activeforeground="#ffffff",
-                      font=self._fn, relief=tk.FLAT,
-                      cursor="hand2", padx=8, pady=3
-                      ).pack(side=tk.LEFT, padx=px(3))
+        ]:
+            self._btn(r, f"🌐 {brand}", lambda u=url: self._print_open_url(u))
 
-        # ── Nhóm 4: Mở công cụ Windows ──────────────────────
-        grp_tools = self._section(lf_right, "🪟 Mở Công Cụ Windows")
+        box = ld.item("Công cụ Windows", "Mở công cụ quản lý",
+                      "Device Manager, Print Management, Services, Firewall…")
         TOOLS = [
             ("📋 Device Manager",     "devmgmt.msc"),
             ("🖨 Print Management",   "printmanagement.msc"),
@@ -383,24 +284,11 @@ class PrinterMixin:
             ("🔧 Services",           "services.msc"),
             ("🔥 Firewall",           "wf.msc"),
         ]
-        tools_grid = tk.Frame(grp_tools, bg=C["panel"])
-        tools_grid.pack(fill=tk.X, padx=px(6), pady=px(4))
-        for i, (lbl, cmd) in enumerate(TOOLS):
-            tk.Button(tools_grid, text=lbl,
-                      command=lambda c=cmd: self._print_open_tool(c),
-                      bg=C["card"], fg=C["text"],
-                      activebackground=C["accent"],
-                      activeforeground="#ffffff",
-                      font=self._fn, relief=tk.FLAT,
-                      cursor="hand2", padx=6, pady=3
-                      ).grid(row=i//3, column=i%3,
-                             padx=px(3), pady=px(2), sticky="ew")
-        tools_grid.columnconfigure(0, weight=1)
-        tools_grid.columnconfigure(1, weight=1)
-        tools_grid.columnconfigure(2, weight=1)
-
-        # ── Log (dùng chung 2 cột) ───────────────────────────
-        self.log_print = self._log_widget(f, color="#fbbf24", height=9)
+        for i in range(0, len(TOOLS), 3):
+            r = R(box)
+            for lbl, cmd in TOOLS[i:i + 3]:
+                self._btn(r, lbl, lambda c=cmd: self._print_open_tool(c))
+        ld.finish()
 
         # ── Bottom bar ───────────────────────────────────────
         self._btn(bot, "🗑 Xóa Log", lambda: self._clear_log(self.log_print))

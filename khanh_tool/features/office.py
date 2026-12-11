@@ -93,195 +93,179 @@ class OfficeMixin:
         px = self._px
         outer, bot = self._scrollable(tab, bot)
 
-        # ── Detect bar ───────────────────────────────────────────
-        det_bar = tk.Frame(outer, bg=C["card"], padx=px(8), pady=px(5))
-        det_bar.pack(fill=tk.X, padx=px(6), pady=(px(4), 0))
-        tk.Label(det_bar, text="📦 Phiên bản Office:",
-                 bg=C["card"], fg=C["text_dim"], font=self._fd).pack(side=tk.LEFT)
-        tk.Label(det_bar, textvariable=self._off_detect_var,
-                 bg=C["card"], fg=C["accent"], font=self._fnb).pack(side=tk.LEFT, padx=px(6))
-        self._btn(det_bar, "🔍 Quét", self._off_detect_version)
+        from khanh_tool.ui.widgets_lib.list_detail import ListDetail
 
-        # ── Hai cột chính ────────────────────────────────────────
-        cols = tk.Frame(outer, bg=C["panel"])
-        cols.pack(fill=tk.BOTH, expand=True, padx=px(6), pady=px(4))
-        cols.columnconfigure(0, weight=1)
-        cols.columnconfigure(1, weight=1)
+        def _head(h):
+            self._btn(h, "🔍 Quét", self._off_detect_version, side=tk.RIGHT)
+            tk.Label(h, textvariable=self._off_detect_var, bg=C["panel"], fg=C["accent"],
+                     font=self._fnb).pack(side=tk.RIGHT, padx=px(6))
+            tk.Label(h, text="Phiên bản Office:", bg=C["panel"], fg=C["text_dim"],
+                     font=self._fd).pack(side=tk.RIGHT)
 
-        # ════════════════════════════════════════════════════════
-        # CỘT TRÁI — 🛠 CÀI ĐẶT & SỬA LỖI
-        # ════════════════════════════════════════════════════════
-        lf_setup = tk.LabelFrame(
-            cols, text="  🛠 CÀI ĐẶT & SỬA LỖI  ",
-            bg=C["panel"], fg="#86efac", font=self._flb,
-            bd=2, relief=tk.GROOVE, labelanchor="n")
-        lf_setup.grid(row=0, column=0, sticky="nsew",
-                      padx=(px(2), px(3)), pady=px(4))
+        ld = ListDetail(self, outer, "Office",
+                        "Thiết lập Word, sửa lỗi Office, tiện ích Outlook / Excel và dọn macro",
+                        log_color="#86efac", header_extra=_head)
+        # Một log chung cho cả phần cài đặt và tiện ích
+        self.log_off = self.log_off_util = ld.log
+        R = lambda box, pady=None: self._row(box, pady=px(3) if pady is None else pady)
 
-        # ── Nhóm 1: Word — chuẩn hành chính VN ──────────────────
-        g1 = self._section(lf_setup, "📄 Thiết lập Word chuẩn VN")
-        for text, var in [
-            ("📏 Đơn vị: Inch → Centimeter",         self._off_unit_cm_var),
-            ("📋 Đặt Normal.dotm (A4, Times 14, lề 3-1.5-2-2)",
-                                                       self._off_normal_var),
+        def checks(box, items):
+            for text, var in items:
+                tk.Checkbutton(box, text=text, variable=var,
+                               bg=C["panel"], fg=C["text"], selectcolor=C["card"],
+                               activebackground=C["panel"], activeforeground=C["text"],
+                               font=self._fn, cursor="hand2").pack(anchor=tk.W, padx=px(10), pady=px(1))
+
+        # ════ Thiết lập ════════════════════════════════════════
+        ld.tab("📝 Thiết lập")
+        g = ld.item("Word", "Word chuẩn hành chính VN",
+                    "Chọn các mục cần áp dụng rồi bấm Áp dụng. Normal.dotm: A4, Times New Roman 14, "
+                    "lề 3-1.5-2-2 cm.", tag="khuyến nghị", tag_color="success")
+        checks(g, [
+            ("📏 Đơn vị: Inch → Centimeter",          self._off_unit_cm_var),
+            ("📋 Đặt Normal.dotm (A4, Times 14, lề 3-1.5-2-2)", self._off_normal_var),
             ("📄 Mở tài liệu mới trắng khi khởi động", self._off_new_doc_var),
             ("🔤 Tắt kiểm tra chính tả tự động",      self._off_spell_var),
             ("📝 Tắt kiểm tra ngữ pháp tự động",      self._off_grammar_var),
             ("👁 Hiện file sau khi cấu hình",          self._off_show_after_var),
-        ]:
-            tk.Checkbutton(g1, text=text, variable=var,
-                           bg=C["panel"], fg=C["text"], selectcolor=C["success"],
-                           activebackground=C["panel"], font=self._fn,
-                           cursor="hand2").pack(anchor=tk.W, padx=px(10), pady=px(1))
+        ])
+        r = R(g)
+        self._btn(r, "📝 Áp dụng Word", self._apply_office_setup, accent=True)
+        self._btn(r, "📐 Mở Word", lambda: run_cmd('start winword /w', timeout=5))
 
-        r_w = self._row(g1, pady=(px(4), px(5)))
-        self._btn(r_w, "📝 Áp dụng Word", self._apply_office_setup, accent=True)
-        self._btn(r_w, "📐 Mở Word Options",
-                  lambda: run_cmd('start winword /w', timeout=5))
-
-        # ── Nhóm 2: Bảo mật & Hiệu năng ─────────────────────────
-        g2 = self._section(lf_setup, "🔒 Bảo mật & Hiệu năng")
-        for text, var in [
+        g = ld.item("Chung", "Bảo mật & hiệu năng",
+                    "Áp dụng cho Word/Excel/PowerPoint. Tắt Hardware Acceleration khi Office "
+                    "bị nháy, vỡ hình.")
+        checks(g, [
             ("🔒 Tắt Protected View (Word/Excel/PPT)",   self._off_protview_var),
             ("🖥 Tắt màn hình StartScreen khi mở",       self._off_startscr_var),
             ("☁ Tắt AutoSave OneDrive mặc định",         self._off_autosave_var),
             ("💾 Bật AutoRecover 5 phút",                self._off_autorecover_var),
             ("⚡ Tắt Hardware Acceleration (fix glitch)", self._off_hw_accel_var),
             ("🗑 Xóa Recent Documents list",              self._off_recent_var),
-        ]:
-            tk.Checkbutton(g2, text=text, variable=var,
-                           bg=C["panel"], fg=C["text"], selectcolor=C["success"],
-                           activebackground=C["panel"], font=self._fn,
-                           cursor="hand2").pack(anchor=tk.W, padx=px(10), pady=px(1))
+        ])
+        self._btn(R(g), "🔒 Áp dụng", self._off_apply_security_perf, accent=True)
 
-        r_sec = self._row(g2, pady=(px(4), px(5)))
-        self._btn(r_sec, "🔒 Áp dụng Bảo mật & Hiệu năng",
-                  self._off_apply_security_perf, accent=True)
+        g = ld.item("Chung", "Áp dụng tất cả",
+                    "Áp dụng cả thiết lập Word lẫn Bảo mật & hiệu năng theo các ô đã chọn.")
+        self._btn(R(g), "📝 Áp dụng TẤT CẢ", self._off_apply_all, accent=True)
 
-        # ── Nhóm 3: Sửa lỗi Office ───────────────────────────────
-        g3 = self._section(lf_setup, "🔧 Sửa lỗi & Bảo trì")
-        r_rep1 = self._row(g3, pady=px(4))
-        self._btn(r_rep1, "⚡ Quick Repair",  self._office_quick_repair, accent=True)
-        self._btn(r_rep1, "🌐 Online Repair", self._office_online_repair)
-        r_rep2 = self._row(g3, pady=(0, px(4)))
-        self._btn(r_rep2, "🗑 Reset Settings",  self._office_reset_settings)
-        self._btn(r_rep2, "📋 Liệt kê Office",  self._office_list)
-        self._btn(r_rep2, "🔑 Trạng thái License", self._off_check_license)
+        # ════ Sửa lỗi ══════════════════════════════════════════
+        ld.tab("🔧 Sửa lỗi")
+        g = ld.item("Cài đặt Office", "Sửa Office",
+                    "Quick Repair chạy offline, nhanh. Online Repair tải lại toàn bộ — dùng khi "
+                    "Quick Repair không ăn thua.")
+        r = R(g)
+        self._btn(r, "⚡ Quick Repair", self._office_quick_repair, accent=True)
+        self._btn(r, "🌐 Online Repair", self._office_online_repair)
+        g = ld.item("Cài đặt Office", "Đặt lại & kiểm tra",
+                    "Reset cấu hình người dùng khi Office mở lỗi/treo. Kích hoạt bản quyền nằm ở "
+                    "tab Sửa Windows.")
+        r = R(g)
+        self._btn(r, "🗑 Reset Settings", self._office_reset_settings, accent=True)
+        self._btn(r, "📋 Liệt kê Office", self._office_list)
+        self._btn(r, "🔑 Trạng thái License", self._off_check_license)
+        g = ld.item("Add-ins", "Quản lý Add-ins",
+                    "Office mở chậm hoặc crash thường do add-in. Trusted Location cho phép macro "
+                    "chạy trong thư mục tin cậy.")
+        r = R(g)
+        self._btn(r, "📋 Liệt kê Add-ins", self._off_list_addins, accent=True)
+        self._btn(r, "🚫 Tắt Add-ins chậm", self._off_disable_slow_addins)
+        r = R(g)
+        self._btn(r, "🔄 Xóa cache Add-ins", self._off_clear_addin_cache)
+        self._btn(r, "🛡 Thêm Trusted Location", self._off_add_trusted_location)
+        g = ld.item("Thư mục & bảo mật", "Thư mục Office & macro security",
+                    "Mở nhanh thư mục XLSTART / AppData Microsoft, kiểm tra mức bảo mật macro.")
+        r = R(g)
+        self._btn(r, "🛡 Kiểm tra macro security", self._off_check_macro_security, accent=True)
+        r = R(g)
+        self._btn(r, "📁 XLSTART", self._off_open_xlstart)
+        self._btn(r, "📁 AppData\\Roaming\\Microsoft", self._off_open_roaming)
 
-        # ── Nhóm 4: Add-ins Manager ───────────────────────────────
-        g4 = self._section(lf_setup, "🔌 Add-ins Manager")
-        r_ad1 = self._row(g4, pady=px(4))
-        self._btn(r_ad1, "📋 Liệt kê Add-ins",    self._off_list_addins, accent=True)
-        self._btn(r_ad1, "🚫 Disable Add-ins chậm", self._off_disable_slow_addins)
-        r_ad2 = self._row(g4, pady=(0, px(5)))
-        self._btn(r_ad2, "🔄 Xóa cache Add-ins",   self._off_clear_addin_cache)
-        self._btn(r_ad2, "🛡 Thêm Trusted Location", self._off_add_trusted_location)
-
-        # ── Log setup (xanh lá) ──────────────────────────────────
-        self.log_off = self._log_widget(lf_setup, color="#86efac", height=10)
-
-        # ════════════════════════════════════════════════════════
-        # CỘT PHẢI — 📊 TIỆN ÍCH OUTLOOK / EXCEL
-        # ════════════════════════════════════════════════════════
-        lf_util = tk.LabelFrame(
-            cols, text="  📊 TIỆN ÍCH OUTLOOK / EXCEL  ",
-            bg=C["panel"], fg="#fdba74", font=self._flb,
-            bd=2, relief=tk.GROOVE, labelanchor="n")
-        lf_util.grid(row=0, column=1, sticky="nsew",
-                     padx=(px(3), px(2)), pady=px(4))
-
-        # ── Outlook ──────────────────────────────────────────────
-        g5 = self._section(lf_util, "📧 Outlook")
-
-        # Profile & OST info
-        r_olk0 = self._row(g5, pady=(px(4), px(2)))
-        self._label(r_olk0, "Profile:")
-        self._entry(r_olk0, self._olk_profile_var, width=22)
-        self._btn(r_olk0, "🔄 Quét profile", self._olk_detect_profile)
-
-        r_olk1 = self._row(g5, pady=px(3))
-        self._btn(r_olk1, "📋 Thông tin Profile/OST", self._olk_info,    accent=True)
-        self._btn(r_olk1, "🧹 Compact OST/PST",        self._olk_compact)
-
-        r_olk2 = self._row(g5, pady=px(3))
-        self._label(r_olk2, "Cache:")
-        ttk.Combobox(r_olk2, textvariable=self._olk_cache_days_var,
+        # ════ Outlook ══════════════════════════════════════════
+        ld.tab("📧 Outlook")
+        g = ld.item("Profile & dữ liệu", "Thông tin profile / OST",
+                    "Quét profile, xem đường dẫn và kích thước OST/PST, nén file dữ liệu.")
+        r = R(g)
+        self._label(r, "Profile:")
+        self._entry(r, self._olk_profile_var, width=22)
+        self._btn(r, "🔄 Quét", self._olk_detect_profile)
+        r = R(g)
+        self._btn(r, "📋 Thông tin Profile/OST", self._olk_info, accent=True)
+        self._btn(r, "📊 Kích thước OST/PST", self._olk_check_size)
+        self._btn(r, "🧹 Compact OST/PST", self._olk_compact)
+        g = ld.item("Profile & dữ liệu", "Thời gian cache (Cached Exchange)",
+                    "Giữ bao nhiêu ngày thư offline — giảm để OST nhỏ lại.")
+        r = R(g)
+        self._label(r, "Cache:")
+        ttk.Combobox(r, textvariable=self._olk_cache_days_var,
                      values=["30", "60", "90", "180", "365", "All"],
                      state="readonly", width=8).pack(side=tk.LEFT, padx=4)
-        self._label(r_olk2, "ngày", dim=True)
-        self._btn(r_olk2, "⚙ Set Cache Period", self._olk_set_cache)
+        self._label(r, "ngày", dim=True)
+        self._btn(r, "⚙ Đặt", self._olk_set_cache, accent=True)
+        g = ld.item("Sửa lỗi", "Tìm kiếm không ra kết quả",
+                    "Sửa lỗi Search (MAPI) và dựng lại chỉ mục tìm kiếm của Outlook.")
+        r = R(g)
+        self._btn(r, "⚡ Sửa lỗi Search", self._olk_fix_search, accent=True)
+        self._btn(r, "🔁 Rebuild Index", self._olk_rebuild_index)
+        g = ld.item("Sửa lỗi", "Outlook mở lỗi / treo",
+                    "Thử Safe Mode trước (tắt add-in). Reset Profile tạo profile mới — phải "
+                    "đăng nhập lại tài khoản.", tag="đăng nhập lại")
+        r = R(g)
+        self._btn(r, "🛡 Mở Safe Mode", lambda: run_cmd("outlook /safe", timeout=5), accent=True)
+        self._btn(r, "🔄 Reset Profile", self._olk_reset_profile)
+        self._btn(r, "🗑 Xóa Autocomplete", self._olk_clear_nk2)
 
-        r_olk3 = self._row(g5, pady=px(3))
-        self._btn(r_olk3, "🔄 Reset Outlook Profile",  self._olk_reset_profile)
-        self._btn(r_olk3, "🗑 Xóa Autocomplete Cache", self._olk_clear_nk2)
-
-        r_olk4 = self._row(g5, pady=px(3))
-        self._btn(r_olk4, "📊 Kiểm tra kích thước OST/PST", self._olk_check_size,
-                  accent=True)
-        self._btn(r_olk4, "⚡ Sửa lỗi Search (MAPI)", self._olk_fix_search)
-
-        r_olk5 = self._row(g5, pady=(0, px(5)))
-        self._btn(r_olk5, "🔁 Rebuild Index Outlook",  self._olk_rebuild_index)
-        self._btn(r_olk5, "🛡 Safe Mode",
-                  lambda: run_cmd("outlook /safe", timeout=5))
-
-        # ── Excel ────────────────────────────────────────────────
-        g6 = self._section(lf_util, "📊 Excel")
-
-        r_xl0 = self._row(g6, pady=(px(4), px(3)))
-        self._label(r_xl0, "File/Thư mục:")
-        self._entry(r_xl0, self._xl_path_var, width=24)
-        self._btn(r_xl0, "📁", lambda: self._browse(self._xl_path_var))
-
-        r_xl1 = self._row(g6, pady=px(3))
-        self._btn(r_xl1, "🔧 Sửa lỗi file Excel",      self._xl_repair_file, accent=True)
-        self._btn(r_xl1, "🔓 Gỡ Password Sheet",        self._xl_remove_sheet_password)
-
-        r_xl2 = self._row(g6, pady=px(3))
-        self._btn(r_xl2, "🧹 Xóa XLSTART (file xấu)",   self._xl_clean_xlstart)
-        self._btn(r_xl2, "📋 Xóa Named Ranges thừa",    self._xl_clean_names)
-
-        r_xl3 = self._row(g6, pady=px(3))
-        self._label(r_xl3, "Calculation:")
-        ttk.Combobox(r_xl3, textvariable=self._xl_calc_var,
+        # ════ Excel ════════════════════════════════════════════
+        ld.tab("📊 Excel")
+        g = ld.item("Tệp Excel", "Sửa / gỡ mật khẩu sheet",
+                    "Chọn file (hoặc thư mục) rồi sửa lỗi cấu trúc hoặc gỡ mật khẩu bảo vệ sheet.")
+        r = R(g)
+        self._label(r, "File/Thư mục:")
+        self._entry(r, self._xl_path_var, width=24)
+        self._btn(r, "📁", lambda: self._browse(self._xl_path_var))
+        r = R(g)
+        self._btn(r, "🔧 Sửa lỗi file Excel", self._xl_repair_file, accent=True)
+        self._btn(r, "🔓 Gỡ Password Sheet", self._xl_remove_sheet_password)
+        g = ld.item("Excel chậm / lỗi", "Dọn XLSTART & Named Ranges",
+                    "File lạ trong XLSTART và Named Ranges rác làm Excel mở chậm, báo lỗi liên kết.")
+        r = R(g)
+        self._btn(r, "🧹 Xóa XLSTART", self._xl_clean_xlstart, accent=True)
+        self._btn(r, "📋 Xóa Named Ranges thừa", self._xl_clean_names)
+        g = ld.item("Excel chậm / lỗi", "Cache & cài đặt Excel",
+                    "Xoá file tạm của Excel hoặc đặt lại toàn bộ cài đặt về mặc định.")
+        r = R(g)
+        self._btn(r, "🗑 Xóa cache Excel", self._xl_clear_cache, accent=True)
+        self._btn(r, "🔄 Reset Excel Settings", self._xl_reset_settings)
+        g = ld.item("Tuỳ chọn", "Chế độ tính toán & số sheet",
+                    "Manual khi file nặng tính lâu; số sheet mặc định của workbook mới.")
+        r = R(g)
+        self._label(r, "Calculation:")
+        ttk.Combobox(r, textvariable=self._xl_calc_var,
                      values=["Automatic", "Manual", "AutomaticExceptTables"],
                      state="readonly", width=18).pack(side=tk.LEFT, padx=4)
-        self._btn(r_xl3, "✅ Set", self._xl_set_calculation)
-
-        r_xl4 = self._row(g6, pady=px(3))
-        self._label(r_xl4, "Sheets mới:")
-        ttk.Combobox(r_xl4, textvariable=self._xl_sheet_count_var,
+        self._btn(r, "✅ Đặt", self._xl_set_calculation)
+        r = R(g)
+        self._label(r, "Sheets mới:")
+        ttk.Combobox(r, textvariable=self._xl_sheet_count_var,
                      values=["1", "2", "3", "4", "5"],
                      state="readonly", width=5).pack(side=tk.LEFT, padx=4)
-        self._btn(r_xl4, "✅ Set", self._xl_set_sheet_count)
+        self._btn(r, "✅ Đặt", self._xl_set_sheet_count)
 
-        r_xl5 = self._row(g6, pady=(0, px(5)))
-        self._btn(r_xl5, "🗑 Xóa cache Excel (Temp)",    self._xl_clear_cache)
-        self._btn(r_xl5, "🔄 Reset Excel Settings",     self._xl_reset_settings)
-
-        # ── Công cụ chung ─────────────────────────────────────────
-        g7 = self._section(lf_util, "🔧 Công cụ chung")
-        r_gen1 = self._row(g7, pady=px(4))
-        self._btn(r_gen1, "🔑 Activate MAS",          self._act_mas_activate, accent=True)
-        self._btn(r_gen1, "📋 Trạng thái License",    self._off_check_license)
-        r_gen2 = self._row(g7, pady=(0, px(5)))
-        self._btn(r_gen2, "📁 Mở thư mục XLSTART",   self._off_open_xlstart)
-        self._btn(r_gen2, "📁 Mở AppData\\Roaming\\Microsoft",
-                  self._off_open_roaming)
-        self._btn(r_gen2, "🛡 Kiểm tra macro security", self._off_check_macro_security)
-
-        # ── Dọn macro Office (docm/xlsm → docx/xlsx) ─────────────
-        self._docx_build_section(lf_util)
-        self._docx_build_quarantine_section(lf_util)
-
-        # ── Log tiện ích (cam) ───────────────────────────────────
-        self.log_off_util = self._log_widget(lf_util, color="#fdba74", height=10)
+        # ════ Dọn macro ════════════════════════════════════════
+        ld.tab("🧼 Dọn macro")
+        self._docx_build_section(None, box=ld.item(
+            "Macro", "Chuyển .docm/.xlsm → .docx/.xlsx",
+            "Xử lý thuần ZIP/OOXML, không mở bằng Word/Excel nên macro không chạy. "
+            "Không ghi đè tệp gốc.", tag="an toàn", tag_color="success"))
+        self._docx_build_quarantine_section(None, box=ld.item(
+            "Macro", "Cách ly & dọn tại chỗ",
+            "Dọn xong thay tệp gốc, bản gốc được đưa vào Backup — có thể hoàn tác theo nhật ký. "
+            "Mặc định chạy thử."))
+        ld.finish()
 
         # ── Bottom bar ───────────────────────────────────────────
-        self._btn(bot, "🗑 Xóa Log Cài đặt",
-                  lambda: self._clear_log(self.log_off))
-        self._btn(bot, "🗑 Xóa Log Tiện ích",
-                  lambda: self._clear_log(self.log_off_util), side=tk.RIGHT)
+        self._btn(bot, "🗑 Xóa log", lambda: self._clear_log(self.log_off))
         self._btn(bot, "📝 Áp dụng TẤT CẢ",
                   self._off_apply_all, accent=True, side=tk.RIGHT)
 

@@ -93,80 +93,71 @@ class BsodMixin:
         f, bot = self._scrollable(tab, bot)
         px = self._px
 
-        # ── 2 cột ─────────────────────────────────────────────
-        cols = tk.Frame(f, bg=C["bg"])
-        cols.pack(fill=tk.BOTH, expand=True, padx=px(4), pady=px(4))
-        cols.columnconfigure(0, weight=3)
-        cols.columnconfigure(1, weight=2)
+        from khanh_tool.ui.widgets_lib.list_detail import ListDetail
+        ld = ListDetail(self, f, "BSOD",
+                        "Phân tích lỗi màn xanh: dump, driver, phần cứng — làm theo Quy trình nếu chưa rõ nguyên nhân",
+                        log_color="#f87171")
+        self.log_bsod = ld.log
+        R = lambda box: self._row(box, pady=px(4))
 
-        lf_left = tk.LabelFrame(cols,
-            text="  🔵 BSOD Analyzer & Hardware Health  ",
-            bg=C["panel"], fg="#60a5fa", font=self._flb,
-            bd=2, relief=tk.GROOVE, labelanchor="n")
-        lf_left.grid(row=0, column=0, sticky="nsew",
-                     padx=(px(0), px(3)), pady=px(0))
+        ld.tab("🔵 Phân tích")
+        g = ld.item("Đọc mã lỗi", "Quét Minidump & Event Log",
+                    "Tìm file dump mới nhất trong C:\\Windows\\Minidump và các sự kiện Critical. "
+                    "Kernel-Power (ID 41) = máy tắt đột ngột, thường do nguồn/nhiệt.", tag="bắt đầu ở đây",
+                    tag_color="success")
+        r = R(g)
+        self._btn(r, "📂 Quét Minidump", self._bsod_scan_dumps, accent=True)
+        self._btn(r, "📋 Event Log Critical", self._bsod_event_critical)
+        self._btn(r, "⚠ Kernel-Power (ID 41)", self._bsod_kernel_power)
+        g = ld.item("Đọc mã lỗi", "Phân tích file dump",
+                    "Mở dump bằng WinDbg / BlueScreenView để xem driver gây lỗi.")
+        self._btn(R(g), "🔍 Phân tích Dump (WinDbg/BSV)", self._bsod_analyze_dump, accent=True)
 
-        lf_right = tk.LabelFrame(cols,
-            text="  📋 Checklist Xử lý BSOD  ",
-            bg=C["panel"], fg="#a78bfa", font=self._flb,
-            bd=2, relief=tk.GROOVE, labelanchor="n")
-        lf_right.grid(row=0, column=1, sticky="nsew",
-                      padx=(px(3), px(0)), pady=px(0))
+        g = ld.item("Driver", "Driver bên thứ 3 & chưa ký số",
+                    "Driver không phải của Microsoft là nghi phạm số 1 của BSOD.")
+        r = R(g)
+        self._btn(r, "📋 Driver bên thứ 3", self._bsod_third_party_drivers, accent=True)
+        self._btn(r, "⚠ Driver chưa ký số", self._bsod_unsigned_drivers)
+        g = ld.item("Driver", "Thiết bị lỗi driver",
+                    "Liệt kê thiết bị có Error Code trong Device Manager; sigverif kiểm tra chữ ký.")
+        r = R(g)
+        self._btn(r, "🔍 Driver lỗi (Error Code)", self._drv_integrity_check, accent=True)
+        self._btn(r, "🛡 sigverif", lambda: run_cmd("sigverif", timeout=5))
 
-        # ════════ CỘT TRÁI ════════
+        g = ld.item("Phần cứng", "RAM",
+                    "mdsched kiểm tra RAM ở lần khởi động sau. Stress test chạy ngay trong Windows.",
+                    tag="khởi động lại")
+        r = R(g)
+        self._btn(r, "🔋 Kiểm tra RAM (mdsched)", self._bsod_check_ram, accent=True)
+        self._btn(r, "📊 Memory Stress Test", self._bsod_mem_stress)
+        g = ld.item("Phần cứng", "Ổ cứng & nhiệt độ",
+                    "S.M.A.R.T chi tiết của ổ đĩa và nhiệt độ CPU/GPU.")
+        r = R(g)
+        self._btn(r, "💿 S.M.A.R.T chi tiết", self._bsod_smart_detail, accent=True)
+        self._btn(r, "🌡 Nhiệt độ CPU/GPU", self._bsod_temperature)
 
-        # ── Nhóm 1: Minidump & Event Log ──────────────────────
-        grp1 = self._section(lf_left, "📂 Phân tích Dump & Event Log")
-        r1a = self._row(grp1, pady=px(4))
-        self._btn(r1a, "📂 Quét Minidump",        self._bsod_scan_dumps,  accent=True)
-        self._btn(r1a, "📋 Event Log Critical",    self._bsod_event_critical)
-        r1b = self._row(grp1, pady=(0, px(6)))
-        self._btn(r1b, "🔍 Phân tích Dump (WinDbg/BSV)", self._bsod_analyze_dump)
-        self._btn(r1b, "⚠ Kernel-Power (ID 41)",  self._bsod_kernel_power)
-
-        # ── Nhóm 2: Hardware Health ────────────────────────────
-        grp2 = self._section(lf_left, "🩺 Kiểm tra Phần cứng")
-        r2a = self._row(grp2, pady=px(4))
-        self._btn(r2a, "🔋 Kiểm tra RAM (mdsched)", self._bsod_check_ram, accent=True)
-        self._btn(r2a, "💿 S.M.A.R.T chi tiết",    self._bsod_smart_detail)
-        r2b = self._row(grp2, pady=(0, px(6)))
-        self._btn(r2b, "🌡 Nhiệt độ CPU/GPU",      self._bsod_temperature)
-        self._btn(r2b, "📊 Memory Stress Test",    self._bsod_mem_stress)
-
-        # ── Nhóm 3: Driver Integrity ───────────────────────────
-        grp3 = self._section(lf_left, "🔌 Driver Integrity")
-        r3a = self._row(grp3, pady=px(4))
-        self._btn(r3a, "📋 Driver bên thứ 3",     self._bsod_third_party_drivers, accent=True)
-        self._btn(r3a, "⚠ Driver chưa ký số",     self._bsod_unsigned_drivers)
-        r3b = self._row(grp3, pady=(0, px(6)))
-        self._btn(r3b, "🔍 Driver lỗi (Error Code)", self._drv_integrity_check)
-        self._btn(r3b, "🛡 sigverif",              lambda: run_cmd("sigverif", timeout=5))
-
-        # ── Nhóm 4: Recovery & Protection ─────────────────────
-        grp4 = self._section(lf_left, "🛡 Bảo vệ & Khôi phục")
-        r4a = self._row(grp4, pady=px(4))
-        self._btn(r4a, "💾 Tạo Restore Point",    self._bsod_create_restore, accent=True)
-        self._btn(r4a, "🔄 Xem Restore Points",   self._bsod_list_restore)
-        r4b = self._row(grp4, pady=(0, px(6)))
-        self._btn(r4b, "🔕 Tắt Auto-Restart BSOD", self._bsod_disable_autorestart)
-        self._btn(r4b, "🔔 Bật lại Auto-Restart",  self._bsod_enable_autorestart)
-
-        # ── Nhóm 5: Safe Mode ─────────────────────────────────
-        grp5 = self._section(lf_left, "⚙ Safe Mode & Boot")
-        r5a = self._row(grp5, pady=px(4))
-        self._btn(r5a, "🔐 Boot Safe Mode lần sau", self._bsod_set_safeboot, accent=True)
-        self._btn(r5a, "🔓 Tắt Safe Mode",           self._bsod_clear_safeboot)
-        r5b = self._row(grp5, pady=(0, px(6)))
-        self._btn(r5b, "🔺 Tam Giác Vàng (DISM→SFC)", self._sys_repair_health)
-        self._btn(r5b, "🔧 Sửa Offline (WinPE)",      self._sys_repair_offline)
+        ld.tab("🛡 Khắc phục")
+        g = ld.item("Bảo vệ", "Điểm khôi phục",
+                    "Tạo Restore Point trước khi gỡ driver hay sửa hệ thống.", tag="nên làm trước")
+        r = R(g)
+        self._btn(r, "💾 Tạo Restore Point", self._bsod_create_restore, accent=True)
+        self._btn(r, "🔄 Xem Restore Points", self._bsod_list_restore)
+        g = ld.item("Bảo vệ", "Tự khởi động lại khi BSOD",
+                    "Tắt để màn xanh đứng yên, đọc được mã lỗi. Xong việc thì bật lại.")
+        r = R(g)
+        self._btn(r, "🔕 Tắt Auto-Restart", self._bsod_disable_autorestart, accent=True)
+        self._btn(r, "🔔 Bật lại Auto-Restart", self._bsod_enable_autorestart)
+        g = ld.item("Khởi động", "Safe Mode",
+                    "Vào Safe Mode ở lần khởi động sau để gỡ driver nghi vấn. Nhớ tắt Safe Mode "
+                    "sau khi xong. Sửa tệp hệ thống (DISM/SFC) nằm ở tab Sửa Windows.",
+                    tag="khởi động lại")
+        r = R(g)
+        self._btn(r, "🔐 Boot Safe Mode lần sau", self._bsod_set_safeboot, accent=True)
+        self._btn(r, "🔓 Tắt Safe Mode", self._bsod_clear_safeboot)
 
         # ── Nhóm 6: AI Analysis ───────────────────────────────
-        grp_ai = self._section(lf_left, "🤖 AI Analysis (Google Gemini)")
-        tk.Label(grp_ai,
-                 text="  Gửi kết quả phân tích lên Claude AI để được tư vấn chi tiết",
-                 bg=C["panel"], fg=C["text_dim"], font=self._fd).pack(
-            anchor=tk.W, padx=self._px(6), pady=(0, self._px(2)))
-
+        grp_ai = ld.item("Trợ giúp", "Phân tích bằng AI (Gemini)",
+                         "Gửi kết quả phân tích lên Google Gemini để được giải thích — cần API key.")
         r_ai1 = self._row(grp_ai, pady=self._px(3))
         self._label(r_ai1, "API Key:")
         self._bsod_ai_key_var = tk.StringVar(value="")
@@ -223,15 +214,9 @@ class BsodMixin:
         b_ai_save    = self._btn(r_ai3, "💾 Lưu báo cáo AI",
                                  self._bsod_ai_save_report)
 
-        # ── Log widget ────────────────────────────────────────
-        self.log_bsod = self._log_widget(lf_left, color="#f87171", height=10)
-
-        # ════════ CỘT PHẢI — Checklist ════════
-        tk.Label(lf_right,
-                 text="  Quy trình 4 bước xử lý BSOD chuyên nghiệp",
-                 bg=C["panel"], fg=C["text_dim"], font=self._fd).pack(
-            anchor=tk.W, padx=px(6), pady=(px(4), 0))
-
+        ld.tab("📋 Quy trình")
+        lf_right = ld.item("", "Checklist xử lý BSOD",
+                           "Quy trình 4 bước — đánh dấu khi làm xong từng việc.")
         CHECKLIST_BSOD = [
             ("🔵 Bước 1 — Đọc mã lỗi",       [
                 "📂 Quét file Minidump mới nhất",
@@ -286,6 +271,8 @@ class BsodMixin:
                   lambda: [v.set(False) for v in self._bsod_check_vars]
                           or self._bsod_update_progress(),
                   side=tk.RIGHT)
+
+        ld.finish()
 
         # Bottom bar
         self._btn(bot, "🗑 Xóa Log", lambda: self._clear_log(self.log_bsod))

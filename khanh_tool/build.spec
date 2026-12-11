@@ -81,6 +81,7 @@ a = Analysis(
         'khanh_tool.ui.widgets_lib.__init__',
         'khanh_tool.ui.widgets_lib.factory',
         'khanh_tool.ui.widgets_lib.log_widget',
+        'khanh_tool.ui.widgets_lib.list_detail',
     ],
     hookspath=[],
     hooksconfig={},

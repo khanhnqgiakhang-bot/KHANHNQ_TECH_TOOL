@@ -22,9 +22,9 @@ class DocxConvertMixin:
     """Được OfficeMixin gọi trong _build_office_tab; toàn bộ method ở đây."""
 
     # ── UI ───────────────────────────────────────────────────────
-    def _docx_build_section(self, parent) -> None:
+    def _docx_build_section(self, parent, box=None) -> None:
         px = self._px
-        g = self._section(parent, "🧼 Dọn macro Office (.docm → .docx)")
+        g = box if box is not None else self._section(parent, "🧼 Dọn macro Office (.docm → .docx)")
 
         r1 = self._row(g, pady=(px(4), px(2)))
         self._label(r1, "Nguồn:")
@@ -70,10 +70,10 @@ class DocxConvertMixin:
         ).pack(anchor=tk.W, padx=px(8), pady=(0, px(4)))
 
     # ── UI: cách ly + hoàn tác ──────────────────────────────────
-    def _docx_build_quarantine_section(self, parent) -> None:
+    def _docx_build_quarantine_section(self, parent, box=None) -> None:
         """Dọn TẠI CHỖ: copy bản gốc vào backup → thay file sạch → có nhật ký."""
         px = self._px
-        g = self._section(parent, "🗄 Cách ly & dọn tại chỗ (có hoàn tác)")
+        g = box if box is not None else self._section(parent, "🗄 Cách ly & dọn tại chỗ (có hoàn tác)")
 
         r1 = self._row(g, pady=(px(4), px(2)))
         self._label(r1, "Nguồn:")
