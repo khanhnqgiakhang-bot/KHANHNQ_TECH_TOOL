@@ -27,209 +27,278 @@ def run_ps(script, timeout=180):
 class OptimizeMixin:
     """Tab Tối ưu: giao diện gọn, nhóm theo danh mục, quét khả thi và hoàn tác."""
 
+    # ════════════════════════════════════════════════════════════════════
+    # UI: tab "Tự động" (hồ sơ) + tab theo nhóm; log chung bên phải
+    # ════════════════════════════════════════════════════════════════════
+    _OPT_AUTO = "⚡ Tự động"
+
     def _build_optimize_tab(self, tab, bot=None):
+        from khanh_tool.core.optimize_catalog import OPT_PRESETS
         f, bot = self._scrollable(tab, bot)
         px = self._px
-
-        # ── Header / status ─────────────────────────────────────────────
-        top = tk.Frame(f, bg=C["card"], highlightthickness=1, highlightbackground=C["border"])
-        top.pack(fill=tk.X, padx=px(6), pady=(px(6), px(4)))
-
-        left = tk.Frame(top, bg=C["card"])
-        left.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=px(8), pady=px(8))
-        tk.Label(left, text="TỐI ƯU WINDOWS", bg=C["card"], fg=C["text"],
-                 font=self._fnb).pack(anchor="w")
-        tk.Label(left,
-                 text="Chọn mục cần tối ưu, quét khả thi trước khi chạy. Mục rủi ro/cần Admin sẽ được cảnh báo.",
-                 bg=C["card"], fg=C["text_dim"], font=self._fd, wraplength=760, justify=tk.LEFT).pack(anchor="w")
-
-        self._opt_feasibility_lbl = tk.StringVar(value="Chưa quét khả thi")
-        tk.Label(left, textvariable=self._opt_feasibility_lbl,
-                 bg=C["card"], fg="#a3e635", font=self._fd).pack(anchor="w", pady=(px(4), 0))
-
-        right = tk.Frame(top, bg=C["card"])
-        right.pack(side=tk.RIGHT, padx=px(8), pady=px(8))
-        self._btn(right, "🔍 Quét khả thi", self._opt_run_feasibility, accent=True)
-        self._btn(right, "🧠 Đề xuất", self._opt_scan_recommend)
-
-        # ── Category filter ─────────────────────────────────────────────
-        filter_bar = tk.Frame(f, bg=C["panel"], highlightthickness=1, highlightbackground=C["border"])
-        filter_bar.pack(fill=tk.X, padx=px(6), pady=(0, px(4)))
-        tk.Label(filter_bar, text="Danh mục:", bg=C["panel"], fg=C["text_dim"], font=self._fd).pack(side=tk.LEFT, padx=px(8), pady=px(6))
-        self._opt_cat_var = tk.StringVar(value="Tất cả")
-        self._opt_cat_buttons: dict[str, tk.Label] = {}
-
-        # ── Content area ────────────────────────────────────────────────
-        content = tk.Frame(f, bg=C["bg"])
-        content.pack(fill=tk.BOTH, expand=True, padx=px(6), pady=(0, px(4)))
-        content.columnconfigure(0, weight=3)
-        content.columnconfigure(1, weight=2)
-        content.rowconfigure(0, weight=1)
-
-        left_col = tk.Frame(content, bg=C["bg"])
-        left_col.grid(row=0, column=0, sticky="nsew", padx=(0, px(4)))
-        right_col = tk.Frame(content, bg=C["bg"])
-        right_col.grid(row=0, column=1, sticky="nsew")
-
-        self._opt_list_host = tk.Frame(left_col, bg=C["bg"])
-        self._opt_list_host.pack(fill=tk.BOTH, expand=True)
-
-        # Log panel
-        log_box = tk.LabelFrame(right_col, text="  Nhật ký tối ưu  ", bg=C["panel"], fg=C["text"],
-                                font=self._fnb, bd=1, relief=tk.GROOVE)
-        log_box.pack(fill=tk.BOTH, expand=True)
-        self.log_opt = self._log_widget(log_box, color="#a3e635", height=18)
-
-        # ── Build categories/actions ────────────────────────────────────
+        self._opt_presets = OPT_PRESETS
+        self._opt_by_key = {a.key: a for a in self.opt_actions}
         self._opt_badges = {}
         self._opt_undo_btns = {}
-        self._opt_cards = {}
-        self._opt_card_frames = []
+        self._opt_feas: dict[str, tuple[str, str]] = {}
+        self._opt_state: dict[str, str] = {}
+        self._opt_dots: dict[str, tk.Label] = {}
+        self._opt_preset_key = OPT_PRESETS[0]["key"]
+        for a in self.opt_actions:
+            self.opt_vars.setdefault(a.key, tk.BooleanVar(value=False))
 
+        # ── Header ─────────────────────────────────────────────
+        head = tk.Frame(f, bg=C["panel"])
+        head.pack(fill=tk.X, padx=px(14), pady=(px(12), 0))
+        left = tk.Frame(head, bg=C["panel"])
+        left.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Label(left, text="Tối ưu", bg=C["panel"], fg=C["text"],
+                 font=self._flbb).pack(anchor="w")
+        self._opt_feasibility_lbl = tk.StringVar(
+            value="Tinh chỉnh Windows an toàn theo nhóm — chọn hồ sơ hoặc từng mục")
+        tk.Label(left, textvariable=self._opt_feasibility_lbl, bg=C["panel"],
+                 fg=C["text_dim"], font=self._fd).pack(anchor="w")
+        self._btn(head, "🧠 Đề xuất", self._opt_scan_recommend, side=tk.RIGHT)
+        self._btn(head, "🔍 Quét khả thi", self._opt_run_feasibility, side=tk.RIGHT)
+
+        # ── Tab strip ──────────────────────────────────────────
+        strip = tk.Frame(f, bg=C["panel"])
+        strip.pack(fill=tk.X, padx=px(14), pady=(px(10), 0))
+        tk.Frame(f, bg=C["border"], height=1).pack(fill=tk.X, padx=px(14))
         cats = []
         for a in self.opt_actions:
             if a.category not in cats:
                 cats.append(a.category)
-        self._opt_categories = ["Tất cả"] + cats
-
-        def make_cat_btn(name):
-            lbl = tk.Label(filter_bar, text=name, bg=C["card2"], fg=C["text"], font=self._fd,
-                           padx=10, pady=4, cursor="hand2")
-            lbl.pack(side=tk.LEFT, padx=px(3), pady=px(5))
+        self._opt_cat_var = tk.StringVar(value=self._OPT_AUTO)
+        self._opt_cat_buttons: dict[str, tuple[tk.Label, tk.Frame]] = {}
+        for name in [self._OPT_AUTO] + cats:
+            cell = tk.Frame(strip, bg=C["panel"])
+            cell.pack(side=tk.LEFT, padx=(0, px(14)))
+            lbl = tk.Label(cell, text=name, bg=C["panel"], fg=C["text_dim"],
+                           font=self._fn, cursor="hand2", pady=px(4))
+            lbl.pack()
+            line = tk.Frame(cell, bg=C["panel"], height=2)
+            line.pack(fill=tk.X)
             lbl.bind("<Button-1>", lambda _e, n=name: self._opt_set_category(n))
-            self._opt_cat_buttons[name] = lbl
+            self._opt_cat_buttons[name] = (lbl, line)
 
-        for c in self._opt_categories:
-            make_cat_btn(c)
+        # ── Body: trái (danh sách) | phải (chi tiết + log) ─────
+        body = tk.Frame(f, bg=C["panel"])
+        body.pack(fill=tk.BOTH, expand=True, padx=px(10), pady=(px(10), px(4)))
+        body.columnconfigure(0, weight=5, uniform="opt")
+        body.columnconfigure(1, weight=6, uniform="opt")
+        self._opt_list_host = tk.Frame(body, bg=C["panel"])
+        self._opt_list_host.grid(row=0, column=0, sticky="nsew", padx=(px(4), px(6)))
+        right = tk.Frame(body, bg=C["panel"])
+        right.grid(row=0, column=1, sticky="nsew", padx=(px(6), px(4)))
+        self._opt_detail_host = tk.Frame(right, bg=C["panel"])
+        self._opt_detail_host.pack(fill=tk.X)
+        log_box = tk.Frame(right, bg=C["card"], highlightthickness=1,
+                           highlightbackground=C["border"])
+        log_box.pack(fill=tk.BOTH, expand=True, pady=(px(8), 0))
+        tk.Label(log_box, text="  Nhật ký tối ưu", bg=C["card"], fg=C["text_dim"],
+                 font=self._fdb, anchor="w").pack(fill=tk.X, pady=(px(6), 0))
+        self.log_opt = self._log_widget(log_box, color="#a3e635", height=12)
 
-        self._opt_render_actions()
-        self._opt_set_category("Tất cả")
-
-        # ── Bottom bar ──────────────────────────────────────────────────
+        # ── Bottom bar ─────────────────────────────────────────
         self._btn(bot, "🗑 Xóa log", lambda: self._clear_log(self.log_opt))
         self._btn(bot, "Bỏ chọn", self._opt_select_none)
         self._btn(bot, "Chọn an toàn", self._opt_select_safe)
-        self._btn(bot, "Chọn tất cả", self._opt_select_all)
         self._btn(bot, "↩ Hoàn tác mục đã chọn", self._opt_run_undo_all_selected, side=tk.RIGHT)
-        self._btn(bot, "🚀 Chạy tối ưu", self._opt_run_selected, accent=True, side=tk.RIGHT)
+        self._btn(bot, "🚀 Chạy mục đã chọn", self._opt_run_selected, accent=True, side=tk.RIGHT)
         self._opt_dry_var = tk.BooleanVar(value=False)
         self._opt_rp_var = tk.BooleanVar(value=True)
         for text, var in (("Chạy thử (không thực thi)", self._opt_dry_var),
                           ("Tạo điểm khôi phục", self._opt_rp_var)):
             tk.Checkbutton(bot, text=text, variable=var,
-                           bg=C["panel"], fg=C["text"], selectcolor=C["card"],
-                           activebackground=C["panel"], activeforeground=C["text"],
-                           font=self._fd).pack(side=tk.RIGHT, padx=self._px(4))
+                           bg=C["sidebar"], fg=C["text"], selectcolor=C["card"],
+                           activebackground=C["sidebar"], activeforeground=C["text"],
+                           font=self._fd).pack(side=tk.RIGHT, padx=px(4))
 
+        self._opt_apply_preset(self._opt_preset_key)
+        self._opt_set_category(self._OPT_AUTO)
+
+    # ── Tabs ─────────────────────────────────────────────────────────────
     def _opt_set_category(self, name: str):
         self._opt_cat_var.set(name)
-        for n, lbl in self._opt_cat_buttons.items():
+        for n, (lbl, line) in self._opt_cat_buttons.items():
             active = n == name
-            lbl.configure(bg=C["accent"] if active else C["card2"],
-                          fg="#001018" if active else C["text"])
+            lbl.configure(fg=C["accent"] if active else C["text_dim"],
+                          font=self._fnb if active else self._fn)
+            line.configure(bg=C["accent"] if active else C["panel"])
         self._opt_render_actions()
 
     def _opt_render_actions(self):
-        for w in self._opt_list_host.winfo_children():
-            w.destroy()
+        for host in (self._opt_list_host, self._opt_detail_host):
+            for w in host.winfo_children():
+                w.destroy()
         self._opt_badges.clear()
         self._opt_undo_btns.clear()
-        self._opt_card_frames.clear()
+        self._opt_dots.clear()
+        if self._opt_cat_var.get() == self._OPT_AUTO:
+            self._opt_render_presets()
+        else:
+            self._opt_render_category(self._opt_cat_var.get())
 
+    # ── Tab "Tự động": danh sách hồ sơ + chi tiết ────────────────────────
+    def _opt_render_presets(self):
         px = self._px
-        canvas = tk.Canvas(self._opt_list_host, bg=C["bg"], highlightthickness=0)
-        vsb = ttk.Scrollbar(self._opt_list_host, orient="vertical", command=canvas.yview)
-        inner = tk.Frame(canvas, bg=C["bg"])
-        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        win = canvas.create_window((0, 0), window=inner, anchor="nw")
-        canvas.configure(yscrollcommand=vsb.set)
-        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        vsb.pack(side=tk.RIGHT, fill=tk.Y)
-        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win, width=e.width))
-        def _wheel(e):
-            try:
-                if not canvas.winfo_exists():
-                    return
-                x, y = canvas.winfo_pointerxy()
-                w = canvas.winfo_containing(x, y)
-                if w is None:
-                    return
-                rootw = w
-                over = False
-                while rootw is not None:
-                    if rootw == canvas or rootw == inner:
-                        over = True
-                        break
-                    try:
-                        rootw = rootw.master
-                    except Exception:
-                        break
-                if over:
-                    canvas.yview_scroll(int(-1 * (e.delta / 120)), "units")
-            except Exception:
-                pass
-        canvas.bind_all("<MouseWheel>", _wheel, add="+")
-        canvas.bind("<Destroy>", lambda _e: canvas.unbind_all("<MouseWheel>"))
+        for p in self._opt_presets:
+            active = p["key"] == self._opt_preset_key
+            bg = C["accentbg"] if active else C["card"]
+            card = tk.Frame(self._opt_list_host, bg=bg, cursor="hand2",
+                            highlightthickness=1,
+                            highlightbackground=C["accent"] if active else C["border"])
+            card.pack(fill=tk.X, pady=(0, px(6)))
+            warn = any(self._opt_by_key[k].risk != "safe" for k in p["actions"])
+            top = tk.Frame(card, bg=bg)
+            top.pack(fill=tk.X, padx=px(12), pady=(px(9), 0))
+            tk.Label(top, text=f"{p['icon']}  {p['title']}", bg=bg, fg=C["text"],
+                     font=self._fb).pack(side=tk.LEFT)
+            if warn:
+                tk.Label(top, text="Có mục cẩn thận", bg=bg, fg=C["warning"],
+                         font=self._fd).pack(side=tk.RIGHT)
+            tk.Label(card, text=p["short"], bg=bg, fg=C["text_dim"], font=self._fd,
+                     anchor="w").pack(fill=tk.X, padx=px(12), pady=(px(3), 0))
+            tk.Label(card, text=f"{len(p['actions'])} bước  ·  ~{p['time']}", bg=bg,
+                     fg=C["text_dim"], font=self._fd, anchor="w").pack(
+                         fill=tk.X, padx=px(12), pady=(px(3), px(9)))
+            for w in [card] + list(card.winfo_children()) + list(top.winfo_children()):
+                w.bind("<Button-1>", lambda _e, k=p["key"]: self._opt_pick_preset(k))
+        self._opt_render_preset_detail()
 
-        selected_cat = self._opt_cat_var.get() if hasattr(self, "_opt_cat_var") else "Tất cả"
-        RISK_BG = {"safe": "#14532d", "warn": "#713f12", "danger": "#7f1d1d"}
-        RISK_FG = {"safe": "#4ade80", "warn": "#fbbf24", "danger": "#f87171"}
-        RISK_LBL = {"safe": "An toàn", "warn": "Cẩn thận", "danger": "Rủi ro"}
-
-        grouped = {}
-        for act in self.opt_actions:
-            if selected_cat != "Tất cả" and act.category != selected_cat:
-                continue
-            grouped.setdefault(act.category, []).append(act)
-
-        if not grouped:
-            tk.Label(inner, text="Không có mục nào.", bg=C["bg"], fg=C["text_dim"], font=self._fd).pack(padx=12, pady=12)
+    def _opt_pick_preset(self, key: str):
+        if getattr(self, "_opt_running", False):
             return
+        self._opt_apply_preset(key)
+        self._opt_render_actions()
 
-        for cat, actions in grouped.items():
-            grp = tk.LabelFrame(inner, text=f"  {cat}  ", bg=C["panel"], fg=C["accent2"],
-                                font=self._fnb, bd=1, relief=tk.GROOVE)
-            grp.pack(fill=tk.X, padx=px(2), pady=(0, px(6)))
+    def _opt_apply_preset(self, key: str):
+        """Chọn đúng các mục của hồ sơ (bỏ chọn phần còn lại)."""
+        self._opt_preset_key = key
+        p = next(x for x in self._opt_presets if x["key"] == key)
+        want = set(p["actions"])
+        for k, v in self.opt_vars.items():
+            v.set(k in want)
 
-            for act in actions:
-                card = tk.Frame(grp, bg=C["card"], highlightthickness=1, highlightbackground=C["border"])
-                card.pack(fill=tk.X, padx=px(6), pady=px(4))
-                self._opt_card_frames.append(card)
+    def _opt_render_preset_detail(self):
+        px = self._px
+        p = next(x for x in self._opt_presets if x["key"] == self._opt_preset_key)
+        box = tk.Frame(self._opt_detail_host, bg=C["card"], highlightthickness=1,
+                       highlightbackground=C["border"])
+        box.pack(fill=tk.X)
+        top = tk.Frame(box, bg=C["card"])
+        top.pack(fill=tk.X, padx=px(14), pady=(px(12), px(4)))
+        tk.Label(top, text=f"{p['icon']}  {p['title']}", bg=C["card"], fg=C["text"],
+                 font=self._flb).pack(side=tk.LEFT)
+        self._btn(top, "▶ Bắt đầu", self._opt_run_selected, accent=True, side=tk.RIGHT)
+        tk.Label(box, text=p["desc"], bg=C["card"], fg=C["text"], font=self._fn,
+                 anchor="w", justify=tk.LEFT, wraplength=px(430)).pack(
+                     fill=tk.X, padx=px(14))
+        tk.Label(box, text=f"Khoảng {p['time']}    {len(p['actions'])} bước    "
+                           "Bỏ tích để loại bước không muốn chạy",
+                 bg=C["card"], fg=C["text_dim"], font=self._fd, anchor="w").pack(
+                     fill=tk.X, padx=px(14), pady=(px(8), px(6)))
+        steps = tk.Frame(box, bg=C["card2"])
+        steps.pack(fill=tk.X, padx=px(14), pady=(0, px(14)))
+        for i, key in enumerate(p["actions"]):
+            act = self._opt_by_key[key]
+            row = tk.Frame(steps, bg=C["card2"])
+            row.pack(fill=tk.X)
+            if i:
+                tk.Frame(steps, bg=C["border"], height=1).place(in_=row, relx=0, rely=0,
+                                                                 relwidth=1)
+            tk.Checkbutton(row, variable=self.opt_vars[key], bg=C["card2"],
+                           activebackground=C["card2"], selectcolor=C["panel"],
+                           cursor="hand2").pack(side=tk.LEFT, padx=(px(4), 0))
+            dot = tk.Label(row, bg=C["card2"], font=self._fn, width=2)
+            dot.pack(side=tk.LEFT)
+            self._opt_dots[key] = dot
+            self._opt_paint_dot(key)
+            title = act.title.split(" ", 1)[1] if " " in act.title else act.title
+            tk.Label(row, text=title, bg=C["card2"], fg=C["text"], font=self._fn,
+                     anchor="w").pack(side=tk.LEFT, pady=px(4))
+            cat = act.category.split(" ", 1)[-1]
+            tk.Label(row, text=cat, bg=C["card2"], fg=C["text_dim"],
+                     font=self._fd).pack(side=tk.RIGHT, padx=px(8))
+            if act.risk != "safe":
+                tk.Label(row, text="Cẩn thận", bg=C["card2"], fg=C["warning"],
+                         font=self._fd).pack(side=tk.RIGHT)
 
-                v = self.opt_vars.get(act.key)
-                if v is None:
-                    v = tk.BooleanVar(value=False)
-                    self.opt_vars[act.key] = v
+    _DOT = {"": ("○", "text_dim"), "run": ("◐", "accent"), "ok": ("✔", "success"),
+            "fail": ("✖", "danger"), "skip": ("⏭", "text_dim")}
 
-                cb = tk.Checkbutton(card, variable=v, bg=C["card"], activebackground=C["card"],
-                                    selectcolor=C["panel"], cursor="hand2")
-                cb.pack(side=tk.LEFT, padx=(px(6), px(2)), pady=px(6))
+    def _opt_paint_dot(self, key: str):
+        dot = self._opt_dots.get(key)
+        if dot is not None and dot.winfo_exists():
+            sym, col = self._DOT.get(self._opt_state.get(key, ""), self._DOT[""])
+            dot.configure(text=sym, fg=C[col])
 
-                info = tk.Frame(card, bg=C["card"])
-                info.pack(side=tk.LEFT, fill=tk.X, expand=True, pady=px(6))
-                tk.Label(info, text=act.title, bg=C["card"], fg=C["text"], font=self._fnb, anchor="w").pack(fill=tk.X)
-                tk.Label(info, text=act.desc, bg=C["card"], fg=C["text_dim"], font=self._fd,
-                         anchor="w", justify=tk.LEFT, wraplength=520).pack(fill=tk.X)
+    def _opt_set_state(self, key: str, state: str):
+        """Gọi từ worker thread — cập nhật chấm trạng thái trên main thread."""
+        self._opt_state[key] = state
+        self.root.after(0, lambda: self._opt_paint_dot(key))
 
-                meta = tk.Frame(card, bg=C["card"])
-                meta.pack(side=tk.RIGHT, padx=px(6), pady=px(6))
+    # ── Tab theo nhóm: danh sách từng mục ────────────────────────────────
+    def _opt_render_category(self, cat: str):
+        px = self._px
+        RISK_FG = {"safe": C["success"], "warn": C["warning"], "danger": C["danger"]}
+        RISK_LBL = {"safe": "An toàn", "warn": "Cẩn thận", "danger": "Rủi ro"}
+        acts = [a for a in self.opt_actions if a.category == cat]
+        for act in acts:
+            card = tk.Frame(self._opt_list_host, bg=C["card"], highlightthickness=1,
+                            highlightbackground=C["border"])
+            card.pack(fill=tk.X, pady=(0, px(6)))
+            tk.Checkbutton(card, variable=self.opt_vars[act.key], bg=C["card"],
+                           activebackground=C["card"], selectcolor=C["panel"],
+                           cursor="hand2").pack(side=tk.LEFT, anchor="n",
+                                                padx=(px(6), 0), pady=px(8))
+            info = tk.Frame(card, bg=C["card"])
+            info.pack(side=tk.LEFT, fill=tk.X, expand=True, pady=px(8))
+            tk.Label(info, text=act.title, bg=C["card"], fg=C["text"], font=self._fnb,
+                     anchor="w").pack(fill=tk.X)
+            tk.Label(info, text=act.desc, bg=C["card"], fg=C["text_dim"], font=self._fd,
+                     anchor="w", justify=tk.LEFT, wraplength=px(330)).pack(fill=tk.X)
+            meta = tk.Label(info, bg=C["card"], fg=C["text_dim"], font=self._fd, anchor="w",
+                            text=f"⏱ {act.estimated_time}" +
+                                 ("   ·   Cần Admin" if act.requires_admin else ""))
+            meta.pack(fill=tk.X, pady=(px(2), 0))
+            side = tk.Frame(card, bg=C["card"])
+            side.pack(side=tk.RIGHT, anchor="n", padx=px(8), pady=px(8))
+            tk.Label(side, text=RISK_LBL.get(act.risk, act.risk), bg=C["card"],
+                     fg=RISK_FG.get(act.risk, C["text"]), font=self._fdb).pack(anchor="e")
+            txt, fg = self._opt_feas.get(act.key, ("", C["text_dim"]))
+            badge = tk.Label(side, text=txt, bg=C["card"], fg=fg, font=self._fd)
+            badge.pack(anchor="e")
+            self._opt_badges[act.key] = badge
+            if act.can_revert:
+                b = tk.Label(side, text="↩ Hoàn tác", bg=C["card"], fg=C["danger"],
+                             font=self._fd, cursor="hand2")
+                b.pack(anchor="e", pady=(px(4), 0))
+                b.bind("<Button-1>", lambda _e, a=act: self._opt_run_undo(a))
+                self._opt_undo_btns[act.key] = b
 
-                tk.Label(meta, text=RISK_LBL.get(act.risk, act.risk), bg=RISK_BG.get(act.risk, C["card2"]),
-                         fg=RISK_FG.get(act.risk, C["text"]), font=self._fdb, padx=6, pady=1).pack(anchor="e")
-                if act.requires_admin:
-                    tk.Label(meta, text="Cần Admin", bg="#1e3a5f", fg="#93c5fd", font=self._fdb, padx=6, pady=1).pack(anchor="e", pady=(2,0))
-                tk.Label(meta, text=f"⏱ {act.estimated_time}", bg=C["card"], fg=C["text_dim"], font=self._fd).pack(anchor="e", pady=(2,0))
+        box = tk.Frame(self._opt_detail_host, bg=C["card"], highlightthickness=1,
+                       highlightbackground=C["border"])
+        box.pack(fill=tk.X)
+        n_sel = sum(1 for a in self.opt_actions if self.opt_vars[a.key].get())
+        tk.Label(box, text=cat, bg=C["card"], fg=C["text"], font=self._flb,
+                 anchor="w").pack(fill=tk.X, padx=px(14), pady=(px(12), px(2)))
+        tk.Label(box, text=f"{len(acts)} mục trong nhóm  ·  đang chọn {n_sel} mục (mọi nhóm)",
+                 bg=C["card"], fg=C["text_dim"], font=self._fd, anchor="w").pack(
+                     fill=tk.X, padx=px(14))
+        row = tk.Frame(box, bg=C["card"])
+        row.pack(fill=tk.X, padx=px(10), pady=px(10))
+        self._btn(row, "Chọn cả nhóm", lambda: self._opt_select_cat(cat, True))
+        self._btn(row, "Bỏ nhóm", lambda: self._opt_select_cat(cat, False))
+        self._btn(row, "▶ Chạy mục đã chọn", self._opt_run_selected, accent=True,
+                  side=tk.RIGHT)
 
-                badge = tk.Label(meta, text="Chưa quét", bg=C["card"], fg=C["text_dim"], font=self._fd)
-                badge.pack(anchor="e")
-                self._opt_badges[act.key] = badge
-
-                if act.can_revert:
-                    btn = tk.Button(meta, text="↩ Hoàn tác", font=self._fdb, bg="#3b1f1f", fg="#fca5a5",
-                                    activebackground="#7f1d1d", activeforeground="#fff", relief=tk.FLAT, padx=6, pady=2,
-                                    command=lambda a=act: self._opt_run_undo(a))
-                    btn.pack(anchor="e", pady=(4, 0))
-                    self._opt_undo_btns[act.key] = btn
+    def _opt_select_cat(self, cat: str, value: bool):
+        for a in self.opt_actions:
+            if a.category == cat:
+                self.opt_vars[a.key].set(value)
+        self._opt_render_actions()
 
     # ── Selection helpers ───────────────────────────────────────────────
     def _opt_select_all(self):
@@ -246,6 +315,7 @@ class OptimizeMixin:
             if v:
                 v.set(act.risk == "safe")
         self.log(self.log_opt, "✅ Đã chọn các mục an toàn.")
+        self._opt_render_actions()
 
     # ── Feasibility ─────────────────────────────────────────────────────
     def _opt_run_feasibility(self):
@@ -281,8 +351,9 @@ class OptimizeMixin:
                 else:
                     ok_cnt += 1
 
+                self._opt_feas[act.key] = (txt, fg)
                 if badge:
-                    self.root.after(0, lambda b=badge, t=txt, c=fg: b.configure(text=t, fg=c))
+                    self.root.after(0, lambda b=badge, t=txt, c=fg: b.winfo_exists() and b.configure(text=t, fg=c))
 
             summary = f"✅ {ok_cnt} khả thi | ⚠ {warn_cnt} hạn chế | ⏭ {skip_cnt} bỏ qua | ❌ {fail_cnt} cần Admin"
             self.log(self.log_opt, summary)
@@ -335,6 +406,7 @@ class OptimizeMixin:
                 for k, v in self.opt_vars.items():
                     v.set(k in rec)
                 self.log(self.log_opt, f"✅ Đã chọn {len(rec)} mục đề xuất.")
+                self._opt_render_actions()
             self.root.after(0, _apply)
 
         self._opt_run_bg(task)
@@ -400,11 +472,16 @@ class OptimizeMixin:
             except Exception as e:
                 self.log(self.log_opt, f"  ⚠ Không tạo được snapshot: {e}")
 
+            self._opt_running = True
+            for a in selected:
+                self._opt_set_state(a.key, "")
             for i, act in enumerate(selected, 1):
                 self.log(self.log_opt, "─" * 56)
                 self.log(self.log_opt, f"[{i}/{len(selected)}] {act.title}")
+                self._opt_set_state(act.key, "run")
                 if act.requires_admin and not is_admin():
                     self.log(self.log_opt, "  ⏭ Bỏ qua: cần Admin")
+                    self._opt_set_state(act.key, "skip")
                     skip += 1
                     continue
                 if act.feasibility_check is not None:
@@ -412,6 +489,7 @@ class OptimizeMixin:
                         feasible, reason = act.feasibility_check(lambda m: self.log(self.log_opt, f"  {m}"))
                         if not feasible:
                             self.log(self.log_opt, f"  ⏭ Bỏ qua: {reason}")
+                            self._opt_set_state(act.key, "skip")
                             skip += 1
                             continue
                     except Exception:
@@ -422,6 +500,7 @@ class OptimizeMixin:
                 except Exception as e:
                     self.log(self.log_opt, f"  ❌ Exception: {e}")
                     good = False
+                self._opt_set_state(act.key, "ok" if good else "fail")
                 if good:
                     ok += 1
                     session_record("optimize", act.title, "success", f"{act.category}|{act.risk}")
@@ -431,6 +510,7 @@ class OptimizeMixin:
                     session_record("optimize", act.title, "failed", f"{act.category}|{act.risk}")
                     self.log(self.log_opt, f"  ❌ Thất bại ({time.time()-t0:.1f}s)")
 
+            self._opt_running = False
             elapsed = int(time.time() - start)
             self.log(self.log_opt, "═" * 56)
             self.log(self.log_opt, f"🏁 Hoàn tất trong {elapsed}s | ✅ {ok} | ⏭ {skip} | ❌ {fail}")

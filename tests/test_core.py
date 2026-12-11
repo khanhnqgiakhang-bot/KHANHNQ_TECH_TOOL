@@ -150,6 +150,21 @@ class DashboardServiceTests(unittest.TestCase):
         self.assertAlmostEqual(m.update((25, 50, 50)), 75.0)
 
 
+class PresetTests(unittest.TestCase):
+    def test_presets_reference_real_actions(self):
+        from khanh_tool.core.optimize_catalog import OPT_PRESETS
+        acts = {a.key: a for a in optimize_catalog()}
+        self.assertTrue(OPT_PRESETS)
+        for p in OPT_PRESETS:
+            self.assertTrue(p["actions"], p["key"])
+            self.assertEqual(len(p["actions"]), len(set(p["actions"])), p["key"])
+            for k in p["actions"]:
+                self.assertIn(k, acts, f"{p['key']}: {k}")
+        basic = next(p for p in OPT_PRESETS if p["key"] == "basic")
+        self.assertTrue(all(acts[k].risk == "safe" for k in basic["actions"]),
+                        "ho so Co ban chi duoc chua muc an toan")
+
+
 class HandoverEscapeTests(unittest.TestCase):
     def test_report_escapes_and_ignores_placeholders(self):
         try:

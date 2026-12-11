@@ -605,3 +605,79 @@ reg delete "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters" /v Disable
 """,
                  undo_fallback=r'reg delete "HKLM\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters" /v DisabledComponents /f'),
     ]
+
+
+# ── Hồ sơ tối ưu (preset) cho tab "Tự động" ────────────────────────
+# Mỗi hồ sơ chỉ tham chiếu key có trong optimize_catalog(). Mục "warn"
+# chỉ xuất hiện ở hồ sơ ghi rõ là mạnh tay.
+OPT_PRESETS: list[dict] = [
+    {
+        "key": "basic", "icon": "✔", "title": "Cơ bản",
+        "short": "Máy mới cài hoặc chuẩn bị giao cho khách",
+        "desc": ("Chỉ làm những việc an toàn tuyệt đối: dọn file rác, tắt thu thập "
+                 "dữ liệu và quảng cáo. Không đổi power plan, không tắt dịch vụ, "
+                 "không gỡ ứng dụng, giữ nguyên Windows Search và Hibernate."),
+        "time": "2-4 phút",
+        "actions": ["cleanup_temp", "cleanup_downloads_tmp", "cleanup_thumbnail_cache",
+                    "disable_telemetry", "disable_adid", "disable_bing_search", "flush_dns"],
+    },
+    {
+        "key": "office", "icon": "💼", "title": "Văn phòng",
+        "short": "Tối ưu nhẹ cho máy văn phòng — dọn dẹp + riêng tư",
+        "desc": ("Như Cơ bản, thêm tắt lịch sử hoạt động, tắt dịch vụ Fax/Xbox không "
+                 "dùng, tắt Fast Startup (tránh lỗi update/máy in) và tối ưu mạng. "
+                 "Giữ nguyên máy in (Print Spooler) và tìm kiếm."),
+        "time": "4-6 phút",
+        "actions": ["cleanup_temp", "cleanup_downloads_tmp", "cleanup_thumbnail_cache",
+                    "disable_telemetry", "disable_diagtrack_svc", "disable_adid",
+                    "disable_bing_search", "disable_activity_history", "disable_fax",
+                    "disable_xbox_services", "disable_fast_startup", "tcp_autotuning",
+                    "page_file_auto", "flush_dns"],
+    },
+    {
+        "key": "gaming", "icon": "🎮", "title": "Gaming",
+        "short": "Hiệu năng game — power plan cao, giảm độ trễ",
+        "desc": ("Bật Ultimate/High Performance, hiệu ứng hình ảnh tối giản, timer "
+                 "1ms, tắt Nagle (giảm ping) và thu thập dữ liệu. Giữ dịch vụ Xbox "
+                 "(Game Bar/Game Pass cần). Có mục 'Cẩn thận' — nên dùng cho PC chơi game."),
+        "time": "3-5 phút",
+        "actions": ["cleanup_temp", "ultimate_perf", "set_high_perf", "visual_best_perf",
+                    "timer_resolution", "ntfs_last_access", "disable_telemetry",
+                    "disable_diagtrack_svc", "disable_bing_search", "tcp_autotuning",
+                    "disable_nagle", "flush_dns"],
+    },
+    {
+        "key": "privacy", "icon": "🛡", "title": "Riêng tư tối đa",
+        "short": "Tắt toàn bộ thu thập dữ liệu, quảng cáo, AI Recall",
+        "desc": ("Tắt Telemetry/DiagTrack, Advertising ID, Bing trong Start, Activity "
+                 "History, Windows Recall và Cortana. Không ảnh hưởng hiệu năng hay "
+                 "ứng dụng; tất cả đều hoàn tác được."),
+        "time": "1-2 phút",
+        "actions": ["disable_telemetry", "disable_diagtrack_svc", "disable_adid",
+                    "disable_bing_search", "disable_recall_ai", "disable_activity_history",
+                    "disable_cortana"],
+    },
+    {
+        "key": "speed", "icon": "🚀", "title": "Tốc độ tối đa",
+        "short": "Máy yếu/cũ — dọn sâu + Ultimate plan + gỡ app rác",
+        "desc": ("Tối ưu triệt để cho máy cấu hình thấp: dọn rác sâu (cả DISM), power "
+                 "plan cao nhất, tắt Hibernate/Fast Startup, hiệu ứng tối giản, tắt "
+                 "Search Indexing và gỡ app rác. Có mục 'Cẩn thận' — không dùng cho "
+                 "laptop cần pin lâu."),
+        "time": "10-20 phút",
+        "actions": ["cleanup_temp", "cleanup_prefetch", "cleanup_downloads_tmp",
+                    "cleanup_thumbnail_cache", "dism_cleanup", "ultimate_perf",
+                    "set_high_perf", "disable_hibernate", "disable_fast_startup",
+                    "ntfs_last_access", "visual_best_perf", "disable_search_indexing",
+                    "disable_telemetry", "disable_diagtrack_svc", "debloat_light"],
+    },
+    {
+        "key": "repair", "icon": "🛠", "title": "Sửa lỗi hệ thống",
+        "short": "Máy chập chờn, update lỗi — SFC + DISM + reset WU",
+        "desc": ("Quét và sửa file hệ thống (DISM RestoreHealth rồi SFC), reset thành "
+                 "phần Windows Update, xoá cache DNS. Mất thời gian, cần Internet "
+                 "cho DISM; nên khởi động lại máy sau khi xong."),
+        "time": "20-40 phút",
+        "actions": ["dism_restore", "sfc_scan", "wu_reset", "flush_dns"],
+    },
+]
