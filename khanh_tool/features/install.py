@@ -85,736 +85,398 @@ from khanh_tool.core.logger import log_event
 
 class InstallMixin:
     """Mixin — methods được inject vào TechTool."""
+    # ─────────────────── THƯ VIỆN PHẦN MỀM ───────────────────────
+    # Nhóm lớn hiển thị dạng thẻ; mỗi nhóm gom vài category của catalog.
+    _INST_GROUPS = [
+        ("⭐", "Thiết yếu",  ("🌐 Trình duyệt", "⌨ Tiếng Việt",
+                               "🗜 Nén / Giải nén", "📄 Văn phòng / PDF")),
+        ("💬", "Liên lạc",   ("💬 Liên lạc", "🖥 Hỗ trợ từ xa")),
+        ("🎬", "Giải trí",   ("🎬 Đa phương tiện",)),
+        ("🧰", "Tiện ích",   ("📝 Soạn thảo / Code", "📂 Quản lý file",
+                               "🔤 Fonts")),
+        ("⚙", "Hệ thống",   ("🛠 Tiện ích hệ thống", "🔒 Bảo mật")),
+    ]
+    _WINGET_ALREADY = -1978335189   # APPINSTALLER_CLI_ERROR_PACKAGE_ALREADY_INSTALLED
+
     def _build_install_tab(self, tab, bot=None):
         """
-        Tab 💿 CÀI PHẦN MỀM v5.15
-        ┌─ Status bar: winget ver | Ninite | Mạng ──────────────── [🔍 Quét] ─┐
-        ├─ Tìm kiếm:  [___filter___]  [Tất cả][Ninite][winget][VN]  [✓ Tất cả]─┤
-        ├─ Grid app cards (3 cột) ─────────────────────────────────────────────┤
-        ├─ Ninite URL preview ─────────────────────────────────────────────────┤
-        ├─ Log ────────────────────────────────────────────────────────────────┤
-        └─ [🗑 Log] [📋 Đã cài]  [🌐 Web] [✅ winget] [🚀 Cài Smart] ─────────┘
+        Tab 💿 Phần mềm — kiểu thư viện:
+        ┌ Tiêu đề ───────────────── [🔍 tìm] [⟳ Làm mới] [⬆ Cập nhật] ┐
+        ├ [⭐ Thiết yếu 13] [💬 Liên lạc 8] [🎬 …] …  (thẻ nhóm)      ┤
+        ├ ☐ Tên · mô tả                 [winget] [Đã cài] [Cài lại]   ┤
+        ├ Nhật ký                                                     ┤
+        └ Đã chọn: N        [Bỏ chọn tất cả] [Mở web] [⬇ Cài đặt (N)] ┘
         """
         f, bot = self._scrollable(tab, bot)
         px = self._px
+        root = tk.Frame(f, bg=C["panel"])
+        root.pack(fill=tk.BOTH, expand=True, padx=px(10), pady=px(8))
 
-        # ── Status bar ───────────────────────────────────────────
-        stat_bar = tk.Frame(f, bg=C["card"], pady=px(5))
-        stat_bar.pack(fill=tk.X, padx=px(6), pady=(px(4), 0))
+        # ── Header ───────────────────────────────────────────────
+        hdr = tk.Frame(root, bg=C["panel"])
+        hdr.pack(fill=tk.X)
+        tleft = tk.Frame(hdr, bg=C["panel"])
+        tleft.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Label(tleft, text="Thư viện phần mềm", bg=C["panel"], fg=C["text"],
+                 font=self._flbb).pack(anchor="w")
+        self._winget_status_var = tk.StringVar(value="Đang kiểm tra winget…")
+        tk.Label(tleft, textvariable=self._winget_status_var, bg=C["panel"],
+                 fg=C["text_dim"], font=self._fd).pack(anchor="w")
 
-        self._winget_status_var = tk.StringVar(value="winget: ❓")
-        self._ninite_net_var    = tk.StringVar(value="Ninite: ❓")
-        self._inst_sel_count    = tk.StringVar(value="0 app đã chọn")
-
-        tk.Label(stat_bar, textvariable=self._winget_status_var,
-                 bg=C["card"], fg="#86efac", font=self._fn).pack(side=tk.LEFT, padx=px(8))
-        tk.Label(stat_bar, text="│", bg=C["card"], fg=C["border"],
+        hright = tk.Frame(hdr, bg=C["panel"])
+        hright.pack(side=tk.RIGHT)
+        tk.Label(hright, text="🔍", bg=C["panel"], fg=C["text_dim"],
                  font=self._fn).pack(side=tk.LEFT)
-        tk.Label(stat_bar, textvariable=self._ninite_net_var,
-                 bg=C["card"], fg="#fbbf24", font=self._fn).pack(side=tk.LEFT, padx=px(8))
-        tk.Label(stat_bar, text="│", bg=C["card"], fg=C["border"],
-                 font=self._fn).pack(side=tk.LEFT)
-        tk.Label(stat_bar, textvariable=self._inst_sel_count,
-                 bg=C["card"], fg=C["accent"], font=self._fnb).pack(side=tk.LEFT, padx=px(8))
-        self._btn(stat_bar, "🔍 Quét tools",         self._check_install_tools, accent=True)
-        self._btn(stat_bar, "📋 App đã cài",         self._inst_list_installed)
-        self._btn(stat_bar, "⬆ Cập nhật tất cả",    self._winget_upgrade_all)
-
-        # ── Toolbar: search + filter chips + select all ──────────
-        tb = tk.Frame(f, bg=C["panel"], pady=px(4))
-        tb.pack(fill=tk.X, padx=px(6), pady=(px(4), 0))
-
-        # Search box
-        tk.Label(tb, text="🔍", bg=C["panel"], fg=C["text_dim"],
-                 font=self._fn).pack(side=tk.LEFT, padx=(px(4), 0))
         self._inst_search_var = tk.StringVar()
-        search_entry = tk.Entry(tb, textvariable=self._inst_search_var,
-                                bg="#1e2440", fg="#ffffff",
-                                insertbackground="#ffffff",
-                                width=22, font=self._fn, relief="flat",
-                                highlightthickness=1,
-                                highlightbackground=C["border"],
-                                highlightcolor=C["accent"])
-        search_entry.pack(side=tk.LEFT, padx=px(4), ipady=3)
-        self._inst_search_var.trace_add("write",
-                                        lambda *_: self._inst_refresh_grid())
+        tk.Entry(hright, textvariable=self._inst_search_var, width=22,
+                 bg=C["card"], fg=C["text"], insertbackground=C["text"],
+                 relief="flat", font=self._fn, highlightthickness=1,
+                 highlightbackground=C["border"], highlightcolor=C["accent"]
+                 ).pack(side=tk.LEFT, padx=(px(4), px(8)), ipady=3)
+        self._inst_search_var.trace_add("write", lambda *_: self._inst_refresh_grid())
+        self._btn(hright, "⟳ Làm mới", self._check_install_tools)
+        self._btn(hright, "⬆ Cập nhật tất cả", self._winget_upgrade_all)
+        self._btn(hright, "📋 App đã cài", self._inst_list_installed)
 
-        # Filter chips
-        self._inst_filter_var = tk.StringVar(value="all")
-        FILTERS = [
-            ("all",    "Tất cả"),
-            ("ninite", "⭐ Ninite"),
-            ("winget", "📦 winget"),
-            ("vn",     "🇻🇳 VN"),
-            ("free",   "💚 Free"),
-        ]
-        chip_frame = tk.Frame(tb, bg=C["panel"])
-        chip_frame.pack(side=tk.LEFT, padx=px(6))
-        self._inst_chip_btns: dict[str, tk.Button] = {}
-        for fval, flbl in FILTERS:
-            btn = tk.Button(chip_frame, text=flbl,
-                            bg=C["accent"] if fval == "all" else C["card"],
-                            fg="#ffffff",
-                            activebackground=C["accent"],
-                            activeforeground="#ffffff",
-                            font=self._fd, relief=tk.FLAT,
-                            cursor="hand2", padx=6, pady=2,
-                            command=lambda v=fval: self._inst_set_filter(v))
-            btn.pack(side=tk.LEFT, padx=px(2))
-            self._inst_chip_btns[fval] = btn
+        # ── Thẻ nhóm ─────────────────────────────────────────────
+        cards = tk.Frame(root, bg=C["panel"])
+        cards.pack(fill=tk.X, pady=(px(10), px(6)))
+        self._inst_group_cards: dict[str, dict] = {}
+        self._inst_group_val = self._INST_GROUPS[0][1]
+        for icon, name, cats in self._INST_GROUPS:
+            n = sum(1 for sw in SOFTWARE_CATALOG if sw["category"] in cats)
+            card = tk.Frame(cards, bg=C["card"], cursor="hand2",
+                            highlightthickness=2, highlightbackground=C["card"])
+            card.pack(side=tk.LEFT, padx=(0, px(8)), ipadx=px(14), ipady=px(4))
+            labels = [
+                tk.Label(card, text=icon, bg=C["card"], fg=C["text"], font=self._flb),
+                tk.Label(card, text=name, bg=C["card"], fg=C["text"], font=self._fn),
+                tk.Label(card, text=str(n), bg=C["card"], fg=C["text_dim"], font=self._fd),
+            ]
+            for w in labels:
+                w.pack()
+            for w in [card] + labels:
+                w.bind("<Button-1>", lambda e, v=name: self._inst_set_filter(v))
+            self._inst_group_cards[name] = {"card": card, "labels": labels}
 
-        # Select / deselect all visible
-        tk.Frame(tb, bg=C["panel"], width=px(10)).pack(side=tk.LEFT)
-        tk.Button(tb, text="✅ Chọn tất cả",
-                  bg=C["card"], fg=C["text"],
-                  activebackground="#14532d",
-                  activeforeground="#ffffff",
-                  font=self._fd, relief=tk.FLAT, cursor="hand2",
-                  padx=6, pady=2,
-                  command=lambda: self._inst_select_visible(True)
-                  ).pack(side=tk.LEFT, padx=px(2))
-        tk.Button(tb, text="✖ Bỏ tất cả",
-                  bg=C["card"], fg=C["text_dim"],
-                  activebackground="#7f1d1d",
-                  activeforeground="#ffffff",
-                  font=self._fd, relief=tk.FLAT, cursor="hand2",
-                  padx=6, pady=2,
-                  command=lambda: self._inst_select_visible(False)
-                  ).pack(side=tk.LEFT, padx=px(2))
+        # ── Danh sách (canvas cuộn) ─────────────────────────────
+        lst_outer = tk.Frame(root, bg=C["border"], padx=1, pady=1)
+        lst_outer.pack(fill=tk.BOTH, expand=True)
+        canvas = tk.Canvas(lst_outer, bg=C["card"], highlightthickness=0, height=px(330))
+        vsb = ttk.Scrollbar(lst_outer, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=vsb.set)
+        vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self._inst_list_canvas = canvas
+        self._inst_grid_frame = tk.Frame(canvas, bg=C["card"])
+        win = canvas.create_window((0, 0), window=self._inst_grid_frame, anchor="nw")
+        self._inst_grid_frame.bind(
+            "<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfig(win, width=e.width))
 
-        # ── App grid (scrollable inner frame) ────────────────────
-        grid_outer = tk.Frame(f, bg=C["bg"])
-        grid_outer.pack(fill=tk.BOTH, expand=True, padx=px(6), pady=(px(4), 0))
+        def _wheel(e):
+            canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
+            return "break"
 
-        # Canvas + scrollbar for inner grid
-        grid_canvas = tk.Canvas(grid_outer, bg=C["bg"],
-                                highlightthickness=0, height=px(360))
-        grid_vsb = ttk.Scrollbar(grid_outer, orient="vertical",
-                                 command=grid_canvas.yview)
-        grid_canvas.configure(yscrollcommand=grid_vsb.set)
-        grid_vsb.pack(side=tk.RIGHT, fill=tk.Y)
-        grid_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-
-        self._inst_grid_frame = tk.Frame(grid_canvas, bg=C["bg"])
-        self._inst_grid_win   = grid_canvas.create_window(
-            (0, 0), window=self._inst_grid_frame, anchor="nw")
-
-        def _on_frame_configure(e):
-            grid_canvas.configure(scrollregion=grid_canvas.bbox("all"))
-        def _on_canvas_configure(e):
-            grid_canvas.itemconfig(self._inst_grid_win, width=e.width)
-
-        self._inst_grid_frame.bind("<Configure>", _on_frame_configure)
-        grid_canvas.bind("<Configure>", _on_canvas_configure)
-        grid_canvas.bind("<MouseWheel>",
-                         lambda e: grid_canvas.yview_scroll(
-                             -1 if e.delta > 0 else 1, "units"))
-
-        # ── Build all checkbox + status widgets ──────────────────
-        self._inst_app_widgets: dict[str, dict] = {}  # key → {frame, var, inst_lbl}
-        self._inst_filter_val  = "all"
-
-        cats: dict[str, list[dict]] = {}
+        self._inst_app_widgets = {}
         for sw in SOFTWARE_CATALOG:
-            cats.setdefault(sw["category"], []).append(sw)
+            var = self.sw_install_vars.setdefault(sw["key"], tk.BooleanVar(value=False))
+            row = tk.Frame(self._inst_grid_frame, bg=C["card"])
+            sep = tk.Frame(self._inst_grid_frame, bg=C["border"], height=1)
 
-        COLS = 3
-        for cat, apps in cats.items():
-            # Category header
-            cat_hdr = tk.Frame(self._inst_grid_frame, bg=C["bg"])
-            cat_hdr.pack(fill=tk.X, pady=(px(6), px(2)))
-            tk.Label(cat_hdr, text=cat,
-                     bg=C["bg"], fg=C["accent"], font=self._fnb,
-                     anchor=tk.W).pack(side=tk.LEFT, padx=px(8))
-            tk.Frame(cat_hdr, bg=C["border"], height=1).pack(
-                side=tk.LEFT, fill=tk.X, expand=True, padx=px(4))
+            cb = tk.Checkbutton(row, variable=var, bg=C["card"],
+                                activebackground=C["card"], selectcolor=C["panel"],
+                                cursor="hand2", command=self._inst_on_toggle)
+            cb.pack(side=tk.LEFT, padx=(px(6), 0))
+            name_lbl = tk.Label(row, text=f"{sw['icon']}  {sw['name']}", bg=C["card"],
+                                fg=C["text"], font=self._fn, cursor="hand2")
+            name_lbl.pack(side=tk.LEFT)
+            desc_lbl = tk.Label(row, text=f"·  {sw['desc']}", bg=C["card"],
+                                fg=C["text_dim"], font=self._fd)
+            desc_lbl.pack(side=tk.LEFT, padx=(px(6), 0))
 
-            # App cards grid
-            cat_grid = tk.Frame(self._inst_grid_frame, bg=C["bg"])
-            cat_grid.pack(fill=tk.X, padx=px(4), pady=px(2))
-            for j in range(COLS):
-                cat_grid.columnconfigure(j, weight=1)
+            act_btn = tk.Button(row, text="Cài" if sw.get("winget") else "Mở web",
+                                bg=C["card2"], fg=C["text"], relief=tk.FLAT,
+                                activebackground=C["accent"], activeforeground="#ffffff",
+                                font=self._fd, cursor="hand2", width=8,
+                                command=lambda s=sw: self._sw_install_one(s))
+            act_btn.pack(side=tk.RIGHT, padx=px(6), pady=px(4))
+            inst_lbl = tk.Label(row, text="", bg=C["card"], fg="#ffffff",
+                                font=self._fd, padx=px(8))
+            inst_lbl.pack(side=tk.RIGHT, padx=(0, px(6)))
+            src = "winget" if sw.get("winget") else "web"
+            tk.Label(row, text=src, bg=C["panel"],
+                     fg="#93c5fd" if sw.get("winget") else C["text_dim"],
+                     font=self._fd, padx=px(6)).pack(side=tk.RIGHT, padx=(0, px(6)))
 
-            for i, sw in enumerate(apps):
-                var = tk.BooleanVar(value=False)
-                self.sw_install_vars[sw["key"]] = var
+            def _flip(e, v=var):
+                v.set(not v.get())
+                self._inst_on_toggle()
+            name_lbl.bind("<Button-1>", _flip)
+            for w in (row, cb, name_lbl, desc_lbl, act_btn, inst_lbl):
+                w.bind("<MouseWheel>", _wheel)
 
-                card = tk.Frame(cat_grid, bg=C["card"],
-                                highlightthickness=1,
-                                highlightbackground=C["border"])
-                card.grid(row=i // COLS, column=i % COLS,
-                          padx=px(3), pady=px(3), sticky="nsew")
-                cat_grid.rowconfigure(i // COLS, weight=1)
+            self._inst_app_widgets[sw["key"]] = {
+                "frame": row, "sep": sep, "var": var, "name_lbl": name_lbl,
+                "inst_lbl": inst_lbl, "btn": act_btn, "sw": sw, "installed": False,
+            }
+        canvas.bind("<MouseWheel>", _wheel)
+        self._inst_grid_frame.bind("<MouseWheel>", _wheel)
 
-                # Top row: checkbox name + badges
-                top = tk.Frame(card, bg=C["card"])
-                top.pack(fill=tk.X, padx=px(6), pady=(px(5), 0))
+        # ── Thanh dưới ──────────────────────────────────────────
+        foot = tk.Frame(root, bg=C["card"])
+        foot.pack(fill=tk.X, pady=(px(8), 0))
+        self._inst_sel_count = tk.StringVar(value="Đã chọn: 0")
+        tk.Label(foot, textvariable=self._inst_sel_count, bg=C["card"],
+                 fg=C["accent"], font=self._fnb).pack(side=tk.LEFT, padx=px(10), pady=px(8))
+        self._inst_install_btn = tk.Button(
+            foot, text="⬇ Cài đặt (0)", bg=C["accent"], fg="#ffffff",
+            activebackground=C["accent2"], activeforeground="#ffffff",
+            relief=tk.FLAT, font=self._fnb, cursor="hand2", padx=px(16), pady=px(4),
+            command=self._sw_install_selected)
+        self._inst_install_btn.pack(side=tk.RIGHT, padx=px(8), pady=px(6))
+        self._btn(foot, "🌐 Mở web", self._sw_open_web_selected, side=tk.RIGHT)
+        self._btn(foot, "✖ Bỏ chọn tất cả",
+                  lambda: self._inst_select_visible(False, all_rows=True), side=tk.RIGHT)
+        self._btn(foot, "✔ Chọn cả nhóm", lambda: self._inst_select_visible(True),
+                  side=tk.RIGHT)
 
-                cb = tk.Checkbutton(
-                    top,
-                    text=f"{sw['icon']} {sw['name']}",
-                    variable=var,
-                    bg=C["card"], fg=C["text"],
-                    selectcolor=C["accent"],
-                    activebackground=C["card"],
-                    activeforeground="#ffffff",
-                    cursor="hand2", font=self._fnb,
-                    anchor=tk.W,
-                    command=self._inst_on_toggle)
-                cb.pack(side=tk.LEFT, fill=tk.X, expand=True)
-
-                # Badges: ⭐ ninite | 📦 winget
-                badge_frame = tk.Frame(top, bg=C["card"])
-                badge_frame.pack(side=tk.RIGHT)
-                if sw.get("ninite"):
-                    tk.Label(badge_frame, text="⭐",
-                             bg="#1e3a1e", fg="#86efac",
-                             font=self._fd, padx=3).pack(side=tk.LEFT)
-                if sw.get("winget"):
-                    tk.Label(badge_frame, text="📦",
-                             bg="#1a2a3a", fg="#93c5fd",
-                             font=self._fd, padx=3).pack(side=tk.LEFT)
-
-                # Desc
-                tk.Label(card, text=sw["desc"],
-                         bg=C["card"], fg=C["text_dim"],
-                         font=self._fd, anchor=tk.W,
-                         wraplength=200).pack(
-                             fill=tk.X, padx=px(6))
-
-                # Status label (updated after scan)
-                inst_lbl = tk.Label(card, text="",
-                                    bg=C["card"], fg="#6b7280",
-                                    font=self._fd, anchor=tk.W)
-                inst_lbl.pack(fill=tk.X, padx=px(6), pady=(0, px(4)))
-
-                self._inst_app_widgets[sw["key"]] = {
-                    "frame":    card,
-                    "var":      var,
-                    "inst_lbl": inst_lbl,
-                    "sw":       sw,
-                }
-
-        # ── Ninite URL bar ────────────────────────────────────────
-        self._ninite_url_var = tk.StringVar(
-            value="(chọn app có ⭐ để xem URL)")
-        url_bar = tk.Frame(f, bg=C["card"], pady=px(4))
-        url_bar.pack(fill=tk.X, padx=px(6), pady=(px(4), 0))
-        tk.Label(url_bar, text="⭐ Ninite:",
-                 bg=C["card"], fg="#fbbf24", font=self._fn).pack(
-                     side=tk.LEFT, padx=px(6))
-        tk.Label(url_bar, textvariable=self._ninite_url_var,
-                 bg=C["card"], fg=C["accent"], font=self._fd,
-                 wraplength=620, justify=tk.LEFT).pack(
-                     side=tk.LEFT, padx=px(4))
-        tk.Button(url_bar, text="📋 Copy URL",
-                  command=self._inst_copy_ninite_url,
-                  bg=C["card2"], fg=C["text_dim"],
-                  activebackground=C["accent"],
-                  activeforeground="#ffffff",
-                  font=self._fd, relief=tk.FLAT,
-                  cursor="hand2", padx=5, pady=2
-                  ).pack(side=tk.RIGHT, padx=px(6))
-
-        # ── Log ───────────────────────────────────────────────────
-        self.log_inst = self._log_widget(f, color="#e879f9", height=8)
-
-        # ── Bottom bar ────────────────────────────────────────────
+        self.log_inst = self._log_widget(root, color="#e879f9", height=7)
         self._btn(bot, "🗑 Xóa Log", lambda: self._clear_log(self.log_inst))
 
-        # RIGHT side actions
-        self._btn(bot, "🚀 Cài Smart",
-                  self._sw_install_smart,
-                  accent=True, side=tk.RIGHT)
-        self._btn(bot, "✅ winget",
-                  self._sw_install_winget, side=tk.RIGHT)
-        self._btn(bot, "⭐ Ninite",
-                  self._sw_install_ninite, side=tk.RIGHT)
-        self._btn(bot, "🌐 Mở web",
-                  self._sw_open_web_selected, side=tk.RIGHT)
+        self._inst_set_filter(self._inst_group_val)
+        self.root.after(800, lambda: self._check_install_tools(quiet=True))
 
+    # ── Lọc / chọn ───────────────────────────────────────────────
 
     def _inst_on_toggle(self):
-        """Cập nhật count + Ninite URL mỗi khi tick/untick app."""
-        n = sum(1 for v in self.sw_install_vars.values() if v.get())
-        self._inst_sel_count.set(f"{n} app đã chọn" if n else "0 app đã chọn")
-        self._update_ninite_preview()
-
-    def _update_ninite_preview(self):
-        slugs = [sw["ninite"] for sw in SOFTWARE_CATALOG
-                 if sw.get("ninite")
-                 and self.sw_install_vars.get(sw["key"], tk.BooleanVar()).get()]
-        if slugs:
-            self._ninite_url_var.set(
-                "ninite.com/" + "-".join(slugs) + "/ninite.exe")
-        else:
-            self._ninite_url_var.set("(chọn app có ⭐ để xem URL)")
-
-    def _inst_copy_ninite_url(self):
-        url = self._ninite_url_var.get()
-        if url.startswith("ninite.com"):
-            self.root.clipboard_clear()
-            self.root.clipboard_append("https://" + url)
-            self.log(self.log_inst, f"📋 Đã copy: https://{url}")
-        else:
-            self.log(self.log_inst, "⚠ Chưa chọn app nào có Ninite")
-
-    # ── Filter / Search ──────────────────────────────────────────
+        sel = [w for w in self._inst_app_widgets.values() if w["var"].get()]
+        n = len(sel)
+        self._inst_sel_count.set(f"Đã chọn: {n}")
+        if getattr(self, "_inst_install_btn", None) is not None:
+            self._inst_install_btn.configure(text=f"⬇ Cài đặt ({n})")
+        for w in self._inst_app_widgets.values():
+            w["name_lbl"].configure(fg=C["accent"] if w["var"].get() else C["text"])
 
     def _inst_set_filter(self, val: str):
-        self._inst_filter_val = val
-        # Update chip button styles
-        for fval, btn in self._inst_chip_btns.items():
-            btn.configure(bg=C["accent"] if fval == val else C["card"])
+        self._inst_group_val = val
+        for name, d in self._inst_group_cards.items():
+            on = name == val
+            bg = C["accentbg"] if on else C["card"]
+            d["card"].configure(bg=bg, highlightbackground=C["accent"] if on else C["card"])
+            for i, w in enumerate(d["labels"]):
+                w.configure(bg=bg, fg=(C["accent"] if on and i < 2 else
+                                       C["text_dim"] if i == 2 else C["text"]))
         self._inst_refresh_grid()
 
+    def _inst_visible(self, sw: dict) -> bool:
+        q = self._inst_search_var.get().strip().lower()
+        if q:   # tìm kiếm thì tìm trên toàn bộ catalog
+            return (q in sw["name"].lower() or q in sw.get("desc", "").lower()
+                    or any(q in t for t in sw.get("tags", [])))
+        cats = next((c for _, n, c in self._INST_GROUPS
+                     if n == self._inst_group_val), ())
+        return sw["category"] in cats
+
     def _inst_refresh_grid(self):
-        """Ẩn/hiện card app theo filter + search text."""
-        fval   = getattr(self, "_inst_filter_val", "all")
-        query  = self._inst_search_var.get().strip().lower()
+        for w in self._inst_app_widgets.values():
+            w["frame"].pack_forget()
+            w["sep"].pack_forget()
+        for w in self._inst_app_widgets.values():
+            if self._inst_visible(w["sw"]):
+                w["frame"].pack(fill=tk.X)
+                w["sep"].pack(fill=tk.X)
+        if getattr(self, "_inst_list_canvas", None) is not None:
+            self._inst_list_canvas.yview_moveto(0)
 
-        # Map filter → điều kiện
-        def _matches(sw: dict) -> bool:
-            # Text search
-            if query and query not in sw["name"].lower() \
-                    and query not in sw.get("desc", "").lower() \
-                    and not any(query in t for t in sw.get("tags", [])):
-                return False
-            # Chip filter
-            if fval == "ninite" and not sw.get("ninite"):
-                return False
-            if fval == "winget" and not sw.get("winget"):
-                return False
-            if fval == "vn" and "vn" not in sw.get("tags", []):
-                return False
-            if fval == "free" and sw.get("paid", False):
-                return False
-            return True
-
-        for key, wdata in self._inst_app_widgets.items():
-            sw = wdata["sw"]
-            if _matches(sw):
-                wdata["frame"].grid()
-            else:
-                wdata["frame"].grid_remove()
-
-    def _inst_select_visible(self, state: bool):
-        """Tick/untick tất cả app đang hiển thị."""
-        fval  = getattr(self, "_inst_filter_val", "all")
-        query = self._inst_search_var.get().strip().lower()
-        for key, wdata in self._inst_app_widgets.items():
-            sw = wdata["sw"]
-            frame = wdata["frame"]
-            if frame.winfo_ismapped():
-                wdata["var"].set(state)
+    def _inst_select_visible(self, state: bool, all_rows: bool = False):
+        for w in self._inst_app_widgets.values():
+            if all_rows or self._inst_visible(w["sw"]):
+                w["var"].set(state)
         self._inst_on_toggle()
 
-    # ── Kiểm tra tools ───────────────────────────────────────────
+    # ── Kiểm tra winget + quét app đã cài (registry) ─────────────
 
-    def _check_install_tools(self):
+    def _check_install_tools(self, quiet: bool = False):
         def task():
-            # winget
-            wg_code, wg_out = (0, runner.winget_version()) if runner.has_winget() else (1, "")
-            wg_ok  = wg_code == 0
-            wg_ver = (wg_out or "").strip().lstrip("v") if wg_ok else None
-
-            # Ninite connectivity
-            ninite_ok = False
-            try:
-                r = urllib.request.urlopen("https://ninite.com/", timeout=8)
-                ninite_ok = r.status == 200
-            except Exception:
-                pass
-
-            # Update status bar
-            wg_txt    = f"winget ✅ v{wg_ver}" if wg_ok else "winget ❌ chưa có"
-            ninite_txt = "Ninite ✅" if ninite_ok else "Ninite ❌ (mất mạng?)"
-            self.root.after(0, lambda: [
-                self._winget_status_var.set(wg_txt),
-                self._ninite_net_var.set(ninite_txt),
-            ])
-
-            self.log(self.log_inst, "=" * 56)
-            self.log(self.log_inst, "🔍 Kiểm tra công cụ cài đặt:")
-            self.log(self.log_inst, f"  {'✅' if wg_ok else '❌'} winget: {wg_ver or 'không tìm thấy'}")
-            if not wg_ok:
-                self.log(self.log_inst,
-                         "  → Cài App Installer từ Microsoft Store hoặc:\n"
-                         "    winget upgrade --all --accept-source-agreements")
-            self.log(self.log_inst,
-                     f"  {'✅' if ninite_ok else '❌'} Ninite: {'OK' if ninite_ok else 'không kết nối'}")
-
-            # Quét app đã cài — hiện trên từng card
-            self.log(self.log_inst, "─" * 56)
-            self.log(self.log_inst, "🔍 Quét app đã cài …")
-            self._inst_scan_installed(log=True)
-
+            wg_ok = runner.has_winget()
+            ver = (runner.winget_version() or "").strip().lstrip("v") if wg_ok else ""
+            txt = (f"Cài im lặng qua winget v{ver} · app không có winget sẽ mở trang tải"
+                   if wg_ok else "⚠ Chưa có winget — cài App Installer từ Microsoft Store")
+            self.root.after(0, lambda: self._winget_status_var.set(txt))
+            n = self._inst_scan_installed()
+            if not quiet:
+                self.log(self.log_inst, f"🔍 winget: {'v' + ver if wg_ok else 'không tìm thấy'}"
+                                        f" · {n} app trong thư viện đã cài")
         if hasattr(self, "tq"):
             self.tq.submit("general", task)
         else:
             threading.Thread(target=task, daemon=True).start()
 
-    def _inst_scan_installed(self, log: bool = False):
-        """Dùng winget list để quét app đã cài, cập nhật label trên mỗi card."""
-        wg_code, wg_out = run_cmd(
-            "winget list --accept-source-agreements", timeout=30)
-        installed_raw = (wg_out or "").lower()
+    @staticmethod
+    def _inst_registry_names() -> list[str]:
+        """DisplayName của mọi app trong các khoá Uninstall (HKLM 64/32-bit + HKCU)."""
+        import winreg
+        names: list[str] = []
+        sub = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+        spots = [(winreg.HKEY_LOCAL_MACHINE, sub, winreg.KEY_WOW64_64KEY),
+                 (winreg.HKEY_LOCAL_MACHINE, sub, winreg.KEY_WOW64_32KEY),
+                 (winreg.HKEY_CURRENT_USER, sub, 0)]
+        for hive, path, flag in spots:
+            try:
+                k = winreg.OpenKey(hive, path, 0, winreg.KEY_READ | flag)
+            except OSError:
+                continue
+            with k:
+                for i in range(winreg.QueryInfoKey(k)[0]):
+                    try:
+                        with winreg.OpenKey(k, winreg.EnumKey(k, i)) as s:
+                            names.append(str(winreg.QueryValueEx(s, "DisplayName")[0]).lower())
+                    except OSError:
+                        pass
+        return names
 
-        count_inst = 0
-        for key, wdata in self._inst_app_widgets.items():
-            sw     = wdata["sw"]
-            lbl    = wdata["inst_lbl"]
-            wg_id  = (sw.get("winget") or "").lower()
-            name_l = sw["name"].lower()
+    @staticmethod
+    def _inst_match(sw: dict, names: list[str]) -> bool:
+        pats = sw.get("match", [sw["name"]])
+        return any(p.lower() in n for p in pats for n in names)
 
-            if wg_id and wg_id in installed_raw:
-                status = "✅ Đã cài"
-                color  = "#4ade80"
-                count_inst += 1
-            elif name_l in installed_raw:
-                status = "✅ Đã cài"
-                color  = "#4ade80"
-                count_inst += 1
-            else:
-                status = ""
-                color  = "#6b7280"
-
-            self.root.after(0, lambda l=lbl, s=status, c=color: [
-                l.configure(text=s, fg=c)
-            ])
-
+    def _inst_scan_installed(self, log: bool = False) -> int:
+        try:
+            names = self._inst_registry_names()
+        except Exception:
+            names = []
+        count = 0
+        for w in self._inst_app_widgets.values():
+            sw = w["sw"]
+            inst = bool(names) and self._inst_match(sw, names)
+            w["installed"] = inst
+            count += inst
+            label = ("Cài lại" if inst else "Cài") if sw.get("winget") else "Mở web"
+            self.root.after(0, lambda w=w, i=inst, t=label: (
+                w["inst_lbl"].configure(text="Đã cài" if i else "",
+                                        bg="#1f6f43" if i else C["card"]),
+                w["btn"].configure(text=t)))
         if log:
-            self.log(self.log_inst,
-                     f"  📦 Tìm thấy {count_inst} app đã cài trong catalog")
+            self.log(self.log_inst, f"  📦 {count} app trong thư viện đã cài")
+        return count
 
     def _inst_list_installed(self):
-        """Liệt kê TẤT CẢ app đã cài qua winget."""
         def task():
+            names = sorted(set(self._inst_registry_names()))
             self.log(self.log_inst, "=" * 56)
-            self.log(self.log_inst, "📋 Danh sách app đã cài (winget list):")
-            rc, out = run_cmd(
-                "winget list --accept-source-agreements", timeout=30)
-            if rc == 0 and out:
-                lines = [l for l in out.splitlines()
-                         if l.strip() and "---" not in l and
-                            l.strip().lower() not in ("name", "")]
-                for line in lines[:60]:
-                    self.log(self.log_inst, f"  {line.rstrip()}")
-                if len(lines) > 60:
-                    self.log(self.log_inst,
-                             f"  … (+{len(lines)-60} app nữa)")
-                self.log(self.log_inst,
-                         f"  Tổng: {len(lines)} app")
-            else:
-                self.log(self.log_inst,
-                         "  ❌ Không lấy được danh sách — kiểm tra winget")
+            self.log(self.log_inst, f"📋 Ứng dụng đã cài trên máy ({len(names)}):")
+            for n in names[:80]:
+                self.log(self.log_inst, f"  {n}")
+            if len(names) > 80:
+                self.log(self.log_inst, f"  … (+{len(names) - 80} app nữa)")
         if hasattr(self, "tq"):
             self.tq.submit("general", task)
         else:
             threading.Thread(target=task, daemon=True).start()
 
-    # ── Install: Smart (Ninite trước, winget/web fallback) ───────
+    # ── Cài đặt ──────────────────────────────────────────────────
 
-    def _sw_install_smart(self):
-        """
-        🚀 Cài Smart:
-          1. App có Ninite → gộp 1 lần tải Ninite
-          2. App không có Ninite nhưng có winget → winget install
-          3. App không có cả hai → mở web
-        """
-        selected = [sw for sw in SOFTWARE_CATALOG
-                    if self.sw_install_vars.get(sw["key"], tk.BooleanVar()).get()]
-        if not selected:
-            messagebox.showwarning("Chưa chọn", "Chưa tick app nào!"); return
+    def _sw_winget_install(self, sw: dict, force: bool = False) -> bool:
+        """Cài 1 app qua winget (chạy trong luồng nền). Trả về True nếu OK."""
+        self.log(self.log_inst, f"  ▶ {sw['icon']} {sw['name']} …")
+        args = ["winget", "install", "--id", sw["winget"], "-e", "--silent",
+                "--accept-package-agreements", "--accept-source-agreements"]
+        if force:
+            args.append("--force")
+        r = runner.cmd(args, timeout=900)
+        if r.returncode == 0:
+            self.log(self.log_inst, f"    ✅ Đã cài {sw['name']}")
+            return True
+        if r.returncode == self._WINGET_ALREADY:
+            self.log(self.log_inst, f"    ✅ {sw['name']} đã có sẵn")
+            return True
+        tail = [l.strip() for l in (r.output or "").splitlines() if l.strip()][-2:]
+        for l in tail:
+            self.log(self.log_inst, f"    {l}")
+        self.log(self.log_inst, f"    ❌ Lỗi rc={r.returncode} — dùng nút Mở web để tải tay")
+        return False
 
-        ninite_apps = [sw for sw in selected if sw.get("ninite")]
-        winget_apps = [sw for sw in selected
-                       if not sw.get("ninite") and sw.get("winget")]
-        web_apps    = [sw for sw in selected
-                       if not sw.get("ninite") and not sw.get("winget")]
-
-        # Build confirm message
-        lines = [f"🚀 Cài {len(selected)} app — phân luồng tự động:\n"]
-        if ninite_apps:
-            lines.append(f"⭐ Ninite ({len(ninite_apps)} app):")
-            for sw in ninite_apps:
-                lines.append(f"  • {sw['icon']} {sw['name']}")
-        if winget_apps:
-            lines.append(f"\n📦 winget ({len(winget_apps)} app):")
-            for sw in winget_apps:
-                lines.append(f"  • {sw['icon']} {sw['name']}")
-        if web_apps:
-            lines.append(f"\n🌐 Mở web ({len(web_apps)} app):")
-            for sw in web_apps:
-                lines.append(f"  • {sw['icon']} {sw['name']}")
-        lines.append("\nTiếp tục?")
-
-        if not messagebox.askyesno("🚀 Cài Smart", "\n".join(lines)):
+    def _sw_install_one(self, sw: dict):
+        if not sw.get("winget"):
+            webbrowser.open(sw["url"])
+            self.log(self.log_inst, f"🌐 {sw['name']} → {sw['url']}")
+            return
+        w = self._inst_app_widgets.get(sw["key"], {})
+        reinstall = w.get("installed", False)
+        if reinstall and not messagebox.askyesno(
+                "Cài lại", f"{sw['name']} đã cài trên máy.\nCài lại (đè bản hiện tại)?"):
             return
 
         def task():
-            self._clear_log(self.log_inst)
-            total_ok = total_fail = 0
-
-            # ── Bước 1: Ninite ────────────────────────────────────
-            if ninite_apps:
-                slugs = [sw["ninite"] for sw in ninite_apps]
-                url   = "https://ninite.com/" + "-".join(slugs) + "/ninite.exe"
-                self.log(self.log_inst,
-                         f"⭐ [{1}/{3 if winget_apps or web_apps else 1}] "
-                         f"Ninite — {len(ninite_apps)} app")
-                self.log(self.log_inst, f"  URL: {url}")
-                self.log(self.log_inst, "  ⏳ Đang tải …")
-
-                tmp = Path(tempfile.gettempdir())
-                exe = tmp / f"ninite_{'_'.join(slugs[:4])}.exe"
-                try:
-                    req  = urllib.request.Request(
-                        url, headers={"User-Agent": "Mozilla/5.0"})
-                    with urllib.request.urlopen(req, timeout=60) as resp:
-                        exe.write_bytes(resp.read())
-                    self.log(self.log_inst,
-                             f"  ✅ Tải xong ({exe.stat().st_size // 1024} KB) — đang chạy …")
-                    proc = subprocess.Popen(
-                        str(exe), shell=False,
-                        creationflags=subprocess.CREATE_NEW_CONSOLE)
-                    self.log(self.log_inst,
-                             f"  PID={proc.pid} | Chờ Ninite hoàn tất …")
-                    proc.wait(timeout=1800)
-                    if proc.returncode == 0:
-                        total_ok += len(ninite_apps)
-                        self.log(self.log_inst,
-                                 f"  ✅ Ninite xong! ({len(ninite_apps)} app)")
-                    else:
-                        self.log(self.log_inst,
-                                 f"  ⚠ Ninite rc={proc.returncode}")
-                except subprocess.TimeoutExpired:
-                    self.log(self.log_inst,
-                             "  ⚠ Timeout 30 phút — kiểm tra cửa sổ Ninite")
-                except Exception as e:
-                    self.log(self.log_inst, f"  ❌ Ninite lỗi: {e}")
-                    self.log(self.log_inst, "  → Mở trang Ninite trên web …")
-                    webbrowser.open(f"https://ninite.com/{'-'.join(slugs)}/")
-                    total_fail += len(ninite_apps)
-
-            # ── Bước 2: winget ────────────────────────────────────
-            if winget_apps:
-                self.log(self.log_inst, "─" * 56)
-                self.log(self.log_inst,
-                         f"📦 winget — {len(winget_apps)} app")
-                ok = fail = 0
-                for sw in winget_apps:
-                    self.log(self.log_inst,
-                             f"  ▶ {sw['icon']} {sw['name']} …")
-                    cmd = (f'winget install --id {sw["winget"]} '
-                           f'--accept-package-agreements '
-                           f'--accept-source-agreements -e --silent')
-                    code, out = run_cmd(cmd, timeout=300)
-                    # rc=0 cài OK | rc=-1978335189 already installed
-                    ALREADY = -1978335189
-                    if code == 0:
-                        ok += 1; total_ok += 1
-                        self.log(self.log_inst,
-                                 f"    ✅ {sw['name']}")
-                    elif code == ALREADY:
-                        ok += 1; total_ok += 1
-                        self.log(self.log_inst,
-                                 f"    ✅ {sw['name']} (đã có sẵn)")
-                    else:
-                        fail += 1; total_fail += 1
-                        self.log(self.log_inst,
-                                 f"    ❌ {sw['name']} rc={code} → mở web")
-                        webbrowser.open(sw["url"])
-                    time.sleep(0.3)
-                self.log(self.log_inst,
-                         f"  winget: OK={ok} FAIL={fail}")
-
-            # ── Bước 3: Web fallback ─────────────────────────────
-            if web_apps:
-                self.log(self.log_inst, "─" * 56)
-                self.log(self.log_inst,
-                         f"🌐 Mở web — {len(web_apps)} app")
-                for sw in web_apps:
-                    webbrowser.open(sw["url"])
-                    self.log(self.log_inst,
-                             f"  🌐 {sw['icon']} {sw['name']}")
-                    time.sleep(0.4)
-
-            # ── Kết quả ──────────────────────────────────────────
-            self.log(self.log_inst, "=" * 56)
-            self.log(self.log_inst,
-                     f"🏁 Hoàn tất!  ✅ {total_ok}  ❌ {total_fail}")
-            # [SESSION v5.17]
-            if total_ok:
-                names = ", ".join(
-                    sw["name"] for sw in
-                    [s for s in SOFTWARE_CATALOG
-                     if self.sw_install_vars.get(s["key"], tk.BooleanVar()).get()][:8]
-                )
-                session_record("install", f"Cài phần mềm: {names}",
-                               "success" if total_fail == 0 else "warning",
-                               f"OK={total_ok} FAIL={total_fail}")
-            self.root.after(0, lambda: messagebox.showinfo(
-                "Cài Smart xong!",
-                f"✅ OK: {total_ok} app\n"
-                f"{'❌ Lỗi: ' + str(total_fail) + ' app (đã mở web)' if total_fail else ''}\n"
-                f"{'🌐 Web: ' + str(len(web_apps)) + ' app đã mở browser' if web_apps else ''}"))
-
-            # Refresh installed status labels
+            ok = self._sw_winget_install(sw, force=reinstall)
+            session_record("install", f"Cài phần mềm: {sw['name']}",
+                           "success" if ok else "warning", "")
             self._inst_scan_installed()
+        self._run_install_task(task)
 
-        if hasattr(self, "tq"):
-            self.tq.submit("general", task)
-        else:
-            threading.Thread(target=task, daemon=True).start()
-
-    # ── Install: Ninite only ──────────────────────────────────────
-
-    def _sw_install_ninite(self):
-        selected  = [sw for sw in SOFTWARE_CATALOG
-                     if self.sw_install_vars.get(sw["key"], tk.BooleanVar()).get()]
+    def _sw_install_selected(self):
+        selected = [w["sw"] for w in self._inst_app_widgets.values() if w["var"].get()]
         if not selected:
-            messagebox.showwarning("Chưa chọn", "Chưa tick app nào!"); return
-
-        ninite_apps = [sw for sw in selected if sw.get("ninite")]
-        no_ninite   = [sw for sw in selected if not sw.get("ninite")]
-
-        if not ninite_apps:
-            messagebox.showwarning(
-                "Không có app Ninite",
-                "Các app đã chọn không có trên Ninite.\n"
-                "Dùng [🚀 Cài Smart] hoặc [✅ winget].")
+            messagebox.showwarning("Chưa chọn", "Chưa tick phần mềm nào!")
             return
-
-        slugs = [sw["ninite"] for sw in ninite_apps]
-        url   = "https://ninite.com/" + "-".join(slugs) + "/ninite.exe"
-        lines = [f"⭐ Cài {len(ninite_apps)} app qua Ninite:"]
-        for sw in ninite_apps:
-            lines.append(f"  • {sw['icon']} {sw['name']}")
-        if no_ninite:
-            lines.append(f"\n⚠ {len(no_ninite)} app không có Ninite (bỏ qua):")
-            for sw in no_ninite:
-                lines.append(f"  • {sw['icon']} {sw['name']}")
-        lines += [f"\nURL: {url}\n\nTiếp tục?"]
-        if not messagebox.askyesno("⭐ Ninite", "\n".join(lines)):
+        can_wg = [sw for sw in selected if sw.get("winget")]
+        no_wg = [sw for sw in selected if not sw.get("winget")]
+        if can_wg and not runner.has_winget():
+            messagebox.showwarning("Thiếu winget",
+                                   "Máy chưa có winget.\nCài App Installer từ Microsoft Store rồi thử lại.")
             return
-
-        def task():
-            self._clear_log(self.log_inst)
-            self.log(self.log_inst, f"⭐ Ninite — {len(ninite_apps)} app")
-            self.log(self.log_inst, f"  URL: {url}")
-            self.log(self.log_inst, "  ⏳ Đang tải …")
-            exe = Path(tempfile.gettempdir()) / \
-                  f"ninite_{'_'.join(slugs[:4])}.exe"
-            try:
-                req = urllib.request.Request(
-                    url, headers={"User-Agent": "Mozilla/5.0"})
-                with urllib.request.urlopen(req, timeout=60) as resp:
-                    exe.write_bytes(resp.read())
-                self.log(self.log_inst,
-                         f"  ✅ Tải xong ({exe.stat().st_size // 1024} KB)")
-            except Exception as e:
-                self.log(self.log_inst, f"  ❌ Lỗi tải: {e}")
-                webbrowser.open(f"https://ninite.com/{'-'.join(slugs)}/")
-                self.root.after(0, lambda: messagebox.showwarning(
-                    "Lỗi", f"Không tải được Ninite.\nĐã mở trang web."))
-                return
-
-            self.log(self.log_inst, "  🚀 Chạy Ninite installer …")
-            try:
-                proc = subprocess.Popen(
-                    str(exe), shell=False,
-                    creationflags=subprocess.CREATE_NEW_CONSOLE)
-                proc.wait(timeout=1800)
-                self.log(self.log_inst,
-                         f"  ✅ Ninite xong! rc={proc.returncode}")
-            except subprocess.TimeoutExpired:
-                self.log(self.log_inst, "  ⚠ Timeout 30 phút")
-            except Exception as e:
-                self.log(self.log_inst, f"  ❌ {e}")
-
-            self._inst_scan_installed()
-
-        if hasattr(self, "tq"):
-            self.tq.submit("general", task)
-        else:
-            threading.Thread(target=task, daemon=True).start()
-
-    # ── Install: winget only ──────────────────────────────────────
-
-    def _sw_install_winget(self):
-        selected = [sw for sw in SOFTWARE_CATALOG
-                    if self.sw_install_vars.get(sw["key"], tk.BooleanVar()).get()]
-        if not selected:
-            messagebox.showwarning("Lỗi", "Chưa chọn phần mềm nào!"); return
-
-        can_wg  = [sw for sw in selected if sw.get("winget")]
-        no_wg   = [sw for sw in selected if not sw.get("winget")]
-
-        msg = f"📦 Cài {len(can_wg)} app qua winget"
+        lines = [f"📦 Cài im lặng qua winget ({len(can_wg)}):"] if can_wg else []
+        lines += [f"  • {sw['name']}" for sw in can_wg]
         if no_wg:
-            msg += f"\n🌐 Mở web {len(no_wg)} app (không có winget ID):\n"
-            msg += ", ".join(sw["name"] for sw in no_wg)
-        if not messagebox.askyesno("winget", msg + "\n\nTiếp tục?"): return
+            lines.append(f"\n🌐 Mở trang tải ({len(no_wg)}):")
+            lines += [f"  • {sw['name']}" for sw in no_wg]
+        if not messagebox.askyesno("Cài đặt", "\n".join(lines) + "\n\nTiếp tục?"):
+            return
 
         def task():
-            self._clear_log(self.log_inst)
+            self.log(self.log_inst, "=" * 56)
             for sw in no_wg:
-                self.log(self.log_inst, f"🌐 Mở web: {sw['name']}")
                 webbrowser.open(sw["url"])
+                self.log(self.log_inst, f"🌐 Mở web: {sw['name']}")
                 time.sleep(0.4)
-            if not can_wg: return
-            self.log(self.log_inst,
-                     f"📦 winget — {len(can_wg)} app …")
-            self.log(self.log_inst, "─" * 56)
             ok = fail = 0
-            ALREADY = -1978335189
-            for sw in can_wg:
-                self.log(self.log_inst,
-                         f"  ▶ {sw['icon']} {sw['name']} …")
-                cmd = (f'winget install --id {sw["winget"]} '
-                       f'--accept-package-agreements '
-                       f'--accept-source-agreements -e --silent')
-                code, out = run_cmd(cmd, timeout=300)
-                # Log last 3 lines output
-                for line in (out or "").splitlines()[-3:]:
-                    if line.strip():
-                        self.log(self.log_inst, f"    {line.strip()}")
-                if code == 0:
-                    ok += 1
-                    self.log(self.log_inst, f"    ✅ Đã cài {sw['name']}")
-                elif code == ALREADY:
-                    ok += 1
-                    self.log(self.log_inst,
-                             f"    ✅ {sw['name']} đã có sẵn")
-                else:
-                    fail += 1
-                    self.log(self.log_inst,
-                             f"    ❌ Lỗi rc={code} → mở web")
-                    webbrowser.open(sw["url"])
-                time.sleep(0.3)
-            self.log(self.log_inst, "─" * 56)
-            self.log(self.log_inst, f"🏁 Xong: ✅ {ok}  ❌ {fail}")
-            self.root.after(0, lambda: messagebox.showinfo(
-                "winget", f"OK={ok} | FAIL={fail}"))
+            if can_wg:
+                self.log(self.log_inst, f"📦 winget — {len(can_wg)} app")
+                for sw in can_wg:
+                    if self._sw_winget_install(sw):
+                        ok += 1
+                    else:
+                        fail += 1
+            self.log(self.log_inst, f"🏁 Xong: ✅ {ok}  ❌ {fail}  🌐 {len(no_wg)}")
+            if can_wg:
+                names = ", ".join(sw["name"] for sw in can_wg[:8])
+                session_record("install", f"Cài phần mềm: {names}",
+                               "success" if fail == 0 else "warning",
+                               f"OK={ok} FAIL={fail}")
             self._inst_scan_installed()
+            self.root.after(0, lambda: messagebox.showinfo(
+                "Cài đặt xong", f"✅ OK: {ok}\n❌ Lỗi: {fail}\n🌐 Mở web: {len(no_wg)}"))
+        self._run_install_task(task)
 
+    # Tên cũ, giữ để không gãy chỗ gọi khác
+    _sw_install_smart = _sw_install_selected
+    _sw_install_winget = _sw_install_selected
+
+    def _run_install_task(self, task):
         if hasattr(self, "tq"):
             self.tq.submit("general", task)
         else:
             threading.Thread(target=task, daemon=True).start()
-
-    # ── Open web ─────────────────────────────────────────────────
 
     def _sw_open_web_selected(self):
-        selected = [sw for sw in SOFTWARE_CATALOG
-                    if self.sw_install_vars.get(sw["key"], tk.BooleanVar()).get()]
+        selected = [w["sw"] for w in self._inst_app_widgets.values() if w["var"].get()]
         if not selected:
-            messagebox.showwarning("Lỗi", "Chưa chọn phần mềm nào!"); return
+            messagebox.showwarning("Lỗi", "Chưa chọn phần mềm nào!")
+            return
         for sw in selected:
             webbrowser.open(sw["url"])
-            self.log(self.log_inst,
-                     f"🌐 {sw['icon']} {sw['name']} → {sw['url']}")
+            self.log(self.log_inst, f"🌐 {sw['icon']} {sw['name']} → {sw['url']}")
         self.log(self.log_inst, f"✅ Đã mở {len(selected)} trang")
 
     def _check_winget(self):

@@ -205,7 +205,6 @@ class TechTool(
 
         # Install
         self._winget_status_var = tk.StringVar(value="winget: ?")
-        self._ninite_net_var    = tk.StringVar(value="Ninite: ?")
         self._inst_sel_count    = tk.StringVar(value="0 app da chon")
         self._inst_search_var   = tk.StringVar()
         self._inst_filter_val   = "all"
