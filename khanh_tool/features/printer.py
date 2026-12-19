@@ -540,17 +540,68 @@ Get-Printer | ForEach-Object {
             return
         self._print_log("🔌 Reset USB Monitor …")
         def task():
-            base = r"HKLM\SYSTEM\CurrentControlSet\Control\Print\Monitors\USB Monitor"
-            for sub in ("UsbPortList", "Port", "Ports"):
-                rc, _ = run_cmd_safe(["reg", "delete", f"{base}\\{sub}", "/f"], timeout=10)
-                if rc == 0:
-                    self._print_log(f"  ✅ Xóa: USB Monitor\\{sub}")
+            run_cmd("sc stop Spooler", timeout=20)
+            run_cmd("taskkill /f /im spoolsv.exe", timeout=10)
+            time.sleep(1)
+            self._print_purge_usb_ports()
             self._print_spooler_restart_safe(task_log=True)
             self._print_log("  ℹ️ Nếu là Canon USB, rút/cắm lại cáp USB sau khi reset.")
         if hasattr(self, "tq"):
             self.tq.submit("general", task)
         else:
             threading.Thread(target=task, daemon=True).start()
+
+    # Chạy khi Spooler đã DỪNG (nếu không, Spooler ghi lại port từ bộ nhớ).
+    # Port USBxxx không nằm ở USB Monitor mà ở interface GUID_DEVINTERFACE_USBPRINT
+    # trong DeviceClasses + devnode USBPRINT\... "ma" (thiết bị đã rút).
+    # Bỏ qua port đang được máy in đã cài sử dụng và thiết bị đang cắm.
+    _PS_PURGE_USB_PORTS = r"""
+$ErrorActionPreference = 'SilentlyContinue'
+$used = @{}
+Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers' | ForEach-Object {
+  $p = (Get-ItemProperty $_.PSPath).Port
+  if ($p) { $p -split ',' | ForEach-Object { $t = $_.Trim().ToUpper(); if ($t) { $used[$t] = 1 } } }
+}
+Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Monitors\USB Monitor' | ForEach-Object {
+  try { Remove-Item $_.PSPath -Recurse -Force -ErrorAction Stop; 'MON|' + $_.PSChildName } catch { 'MONFAIL|' + $_.PSChildName }
+}
+$present = @{}
+$all = @(Get-PnpDevice | Where-Object { $_.InstanceId -like 'USBPRINT\*' })
+$all | Where-Object { $_.Present } | ForEach-Object { $present[$_.InstanceId.ToUpper()] = 1 }
+$dc = 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceClasses\{28d78fad-5a12-11d1-ae5b-0000f803a8c2}'
+Get-ChildItem $dc | ForEach-Object {
+  $k = $_
+  $pn = (Get-ItemProperty (Join-Path $k.PSPath '#\Device Parameters')).'Port Name'
+  $inst = [string](Get-ItemProperty $k.PSPath).DeviceInstance
+  if (-not $pn) { return }
+  if ($used[$pn.ToUpper()]) { 'USED|' + $pn; return }
+  if ($inst -and $present[$inst.ToUpper()]) { 'LIVE|' + $pn; return }
+  try { Remove-Item $k.PSPath -Recurse -Force -ErrorAction Stop; 'DEL|' + $pn } catch { 'FAIL|' + $pn }
+}
+$all | Where-Object { -not $_.Present } | ForEach-Object {
+  $null = pnputil.exe /remove-device $_.InstanceId
+  if ($LASTEXITCODE -eq 0) { 'DEV|' + $_.FriendlyName } else { 'DEVFAIL|' + $_.InstanceId }
+}
+"""
+
+    def _print_purge_usb_ports(self):
+        """Xóa port USB máy in không dùng (yêu cầu Spooler đã dừng)."""
+        _, out = run_ps(self._PS_PURGE_USB_PORTS, timeout=120)
+        labels = {
+            "MON": "✅ Xóa USB Monitor\\{}", "MONFAIL": "⚠ Không xóa được USB Monitor\\{}",
+            "DEL": "✅ Xóa port {}", "FAIL": "⚠ Không xóa được port {} (thiếu quyền?)",
+            "USED": "ℹ️ Giữ port {} (đang được máy in sử dụng)",
+            "LIVE": "ℹ️ Giữ port {} (thiết bị đang cắm)",
+            "DEV": "✅ Gỡ thiết bị USB ma: {}", "DEVFAIL": "⚠ Không gỡ được thiết bị {}",
+        }
+        deleted = 0
+        for line in (out or "").splitlines():
+            tag, sep, val = line.strip().partition("|")
+            if sep and tag in labels:
+                deleted += tag == "DEL"
+                self._print_log("  " + labels[tag].format(val))
+        self._print_log(f"  🔌 Đã xóa {deleted} port USB")
+        return deleted
 
     # ── Firewall "File and Printer Sharing" ─────────────────────────
     # Dùng ID tài nguyên của nhóm thay vì tên hiển thị: tên bị dịch theo
@@ -826,9 +877,9 @@ Get-Printer | ForEach-Object {
         self._print_log("🔧 Fix Communication Error (Canon USB) …")
         def task():
             run_cmd("sc stop Spooler", timeout=20)
-            base = r"HKLM\SYSTEM\CurrentControlSet\Control\Print\Monitors\USB Monitor"
-            for sub in ("UsbPortList","Port","Ports"):
-                run_cmd_safe(["reg","delete",f"{base}\\{sub}","/f"], timeout=10)
+            run_cmd("taskkill /f /im spoolsv.exe", timeout=10)
+            time.sleep(1)
+            self._print_purge_usb_ports()
             spool_dir = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "spool" / "PRINTERS"
             for fpath in spool_dir.glob("*"):
                 try: fpath.unlink()
