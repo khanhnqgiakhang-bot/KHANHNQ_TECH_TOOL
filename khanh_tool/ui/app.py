@@ -777,11 +777,10 @@ class TechTool(
             self._download_and_install(info)
 
     def _download_and_install(self, info) -> None:
-        import tempfile
         from khanh_tool.core import updater
 
-        base = Path(tempfile.gettempdir()) / "KhanhToolUpdate"
-        base.mkdir(parents=True, exist_ok=True)
+        base = updater.update_work_dir()
+        updater.log_update(f"Bat dau tai {info.latest} vao {base}")
         zip_path = base / f"update-{info.latest or 'latest'}.zip"
         payload = base / "payload"
         state = {"pct": -10}
@@ -797,13 +796,25 @@ class TechTool(
         def _work():
             updater.download_asset(info.asset_url, zip_path, on_progress=_progress)
             payload_root = updater.extract_update(zip_path, payload)
-            script = updater.write_update_script(updater.install_dir(), payload_root)
-            return script
+            updater.verify_payload(payload_root)
+            updater.log_update(f"Da giai nen va kiem tra goi: {payload_root}")
+            return payload_root
+
+        def _fail(err) -> None:
+            updater.log_update(f"LOI: {err}")
+            self._set_update_label("Cập nhật thất bại", C.get("danger", "#f85149"))
+            if messagebox.askyesno(
+                "Cập nhật",
+                f"Không tải/cài được bản mới:\n{err}\n\n"
+                f"Chi tiết: {updater.update_log_path()}\n\n"
+                "Mở trang tải trên GitHub để cài thủ công?",
+                icon="warning",
+            ):
+                updater.open_release_page(info.url)
 
         def _done(res):
             if not res.success:
-                self._set_update_label("Cập nhật thất bại", C.get("danger", "#f85149"))
-                messagebox.showerror("Cập nhật", f"Không tải/cài được bản mới:\n{res.error}")
+                _fail(res.error)
                 return
             try:
                 zip_path.unlink(missing_ok=True)
@@ -818,9 +829,13 @@ class TechTool(
             ):
                 return
             try:
-                updater.launch_update(res.value)
+                # Kiem tra lai: AV co the xoa exe trong luc nguoi dung doc hop thoai
+                updater.verify_payload(res.value)
+                script = updater.write_update_script(updater.install_dir(), res.value)
+                updater.log_update("Khoi chay script cap nhat, app se thoat")
+                updater.launch_update(script)
             except Exception as e:
-                messagebox.showerror("Cập nhật", f"Không chạy được bộ cài:\n{e}")
+                _fail(e)
                 return
             self._on_close()
 

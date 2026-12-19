@@ -99,6 +99,63 @@ def install_dir() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+AV_HINT = (
+    "Co the phan mem diet virus (Windows Defender...) da xoa/chan file nay. "
+    "Kiem tra Windows Security > Protection history, hoac tai ban moi thu cong tu GitHub."
+)
+
+
+def update_log_path() -> Path:
+    return Path(tempfile.gettempdir()) / "KhanhToolUpdate" / "update.log"
+
+
+def log_update(msg: str) -> None:
+    """Ghi log cap nhat tu phia app (khong bao gio raise)."""
+    try:
+        from datetime import datetime
+        p = update_log_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] [app] {msg}\n")
+    except Exception:
+        pass
+
+
+def update_work_dir() -> Path:
+    """
+    Thu muc lam viec cho goi cap nhat.
+
+    Uu tien `<thu muc cai>\\_update` (cung o dia, it bi AV soi hon %TEMP%);
+    neu khong ghi duoc thi quay ve %TEMP%\\KhanhToolUpdate.
+    """
+    candidates = []
+    if is_frozen_app():
+        candidates.append(install_dir() / "_update")
+    candidates.append(Path(tempfile.gettempdir()) / "KhanhToolUpdate")
+    for base in candidates:
+        try:
+            base.mkdir(parents=True, exist_ok=True)
+            probe = base / ".write_test"
+            probe.write_bytes(b"ok")
+            probe.unlink(missing_ok=True)
+            return base
+        except OSError:
+            continue
+    return candidates[-1]
+
+
+def verify_payload(payload_root: str | Path) -> Path:
+    """Kiem tra lai goi da giai nen ngay truoc khi cai (AV co the xoa exe sau giai nen)."""
+    exe = Path(payload_root) / UPDATE_EXE_NAME
+    try:
+        ok = exe.is_file() and exe.stat().st_size > 0
+    except OSError:
+        ok = False
+    if not ok:
+        raise UpdateError(f"Goi cap nhat mat file {UPDATE_EXE_NAME}. {AV_HINT}")
+    return exe
+
+
 def download_asset(
     url: str,
     dest: str | Path,
@@ -209,21 +266,27 @@ def write_update_script(
     """
     target_dir = Path(target_dir).resolve()
     payload_dir = Path(payload_dir).resolve()
-    log_path = Path(tempfile.gettempdir()) / "KhanhToolUpdate" / "update.log"
+    log_path = update_log_path()
 
     return f"""$ErrorActionPreference = 'Stop'
 $exeName = {_ps_quote(UPDATE_EXE_NAME)}
 $dst = {_ps_quote(str(target_dir))}
 $src = {_ps_quote(str(payload_dir))}
 $log = {_ps_quote(str(log_path))}
-New-Item -ItemType Directory -Force -Path (Split-Path -Parent $log) | Out-Null
+$avHint = {_ps_quote(AV_HINT)}
 function Write-Log([string]$m) {{
-    Add-Content -Path $log -Value ('[' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '] ' + $m) -Encoding UTF8
+    try {{
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $log) | Out-Null
+        Add-Content -Path $log -Value ('[' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '] [script] ' + $m) -Encoding UTF8
+    }} catch {{ }}
 }}
+Write-Log 'Script cap nhat da khoi dong'
 $targetExe = Join-Path $dst $exeName
+$srcExe = Join-Path $src $exeName
 try {{
     Write-Log "Bat dau cap nhat: $src -> $dst"
     if (-not (Test-Path $src)) {{ throw "Khong tim thay goi cap nhat: $src" }}
+    if (-not (Test-Path $srcExe)) {{ throw "Goi cap nhat mat file $exeName. $avHint" }}
     # Cho app dong han: mo doc quyen file exe, neu con bi khoa thi cho
     for ($i = 0; $i -lt 120; $i++) {{
         try {{
@@ -234,6 +297,8 @@ try {{
             Start-Sleep -Milliseconds 500
         }}
     }}
+    # Kiem tra lai ngay truoc khi copy: AV co the xoa exe trong luc cho
+    if (-not (Test-Path $srcExe)) {{ throw "Goi cap nhat mat file $exeName truoc khi copy. $avHint" }}
     # Copy de file (giu nguyen file khac trong thu muc cai dat)
     Copy-Item -Path (Join-Path $src '*') -Destination $dst -Recurse -Force
     if (-not (Test-Path $targetExe)) {{ throw "Sau khi copy khong thay $targetExe" }}

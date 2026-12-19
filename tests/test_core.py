@@ -37,6 +37,25 @@ class UpdaterTests(unittest.TestCase):
             root = updater.extract_update(z, Path(d) / "out")
             self.assertTrue((root / updater.UPDATE_EXE_NAME).is_file())
 
+    def test_verify_payload_detects_removed_exe(self):
+        with tempfile.TemporaryDirectory() as d:
+            z = self._zip(d, {"pkg/" + updater.UPDATE_EXE_NAME: "x", "pkg/_internal/a.dll": "y"})
+            root = updater.extract_update(z, Path(d) / "out")
+            self.assertEqual(updater.verify_payload(root).name, updater.UPDATE_EXE_NAME)
+            (root / updater.UPDATE_EXE_NAME).unlink()  # gia lap AV xoa exe
+            with self.assertRaises(updater.UpdateError):
+                updater.verify_payload(root)
+
+    def test_script_logs_first_and_checks_exe(self):
+        s = updater.write_update_script(Path(tempfile.gettempdir()), Path(tempfile.gettempdir()) / "p'q")
+        self.assertLess(s.index("Script cap nhat da khoi dong"), s.index("Copy-Item"))
+        self.assertLess(s.index("Test-Path $srcExe"), s.index("Copy-Item"))
+        self.assertIn("p''q", s)
+
+    def test_work_dir_is_writable(self):
+        base = updater.update_work_dir()
+        self.assertTrue(base.is_dir())
+
     def test_download_rejects_bad_hosts(self):
         for url in ("http://github.com/a.zip", "https://evil.com/a.zip",
                     "https://github.com.evil.com/a.zip"):
