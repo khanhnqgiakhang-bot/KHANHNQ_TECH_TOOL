@@ -569,25 +569,28 @@ foreach($e in $ext){
         new = self._cfg_new_user_var.get().strip()
         if not old or not new:
             messagebox.showwarning("Lỗi", "Điền đầy đủ tên cũ và tên mới!"); return
-        # Kiểm tra tên user hợp lệ (không chứa ký tự đặc biệt nguy hiểm)
-        if re.search(r'["\\/\[\]:;|=,+*?<>@]', new):
-            messagebox.showwarning("Lỗi", "Tên user chứa ký tự không hợp lệ!"); return
+        # Tên user Windows: tối đa 20 ký tự, không chứa ký tự cấm / ký tự điều khiển
+        bad = re.compile(r'["\\/\[\]:;|=,+*?<>@\x00-\x1f]')
+        for label, val in (("cũ", old), ("mới", new)):
+            if bad.search(val) or len(val) > 20 or val.strip(". ") == "":
+                messagebox.showwarning("Lỗi", f"Tên user {label} chứa ký tự không hợp lệ!"); return
         if not messagebox.askyesno("Xác nhận",
                 f"Đổi tên user:\n'{old}' → '{new}'\nTiếp tục?"): return
+
+        def _q(s: str) -> str:
+            # Chuỗi literal PowerShell nháy đơn: không mở rộng $, `, $(...)
+            return "'" + s.replace("'", "''") + "'"
 
         def task():
             self.log(self.log_cfg, f"👤 Đổi tên user: {old} → {new}")
             # PS: Rename-LocalUser là cách an toàn nhất
-            code, out = run_ps(f'Rename-LocalUser -Name "{old}" -NewName "{new}"', timeout=30)
-            if code == 127:
-                # Fallback: net user (hoạt động trên mọi Windows)
-                code, out = run_cmd(
-                    f'net user "{old}" /fullname:"{new}"', timeout=30)
-                if code != 0:
-                    # Fallback 2: PowerShell thông qua WScript.Shell
-                    code, out = run_ps(
-                        f'$u=[adsi]"WinNT://./{old},user"; $u.Rename("{new}"); $u.SetInfo()',
-                        timeout=30)
+            code, out = run_ps(f"Rename-LocalUser -Name {_q(old)} -NewName {_q(new)} -ErrorAction Stop", timeout=30)
+            if code != 0:
+                # Fallback: ADSI (Windows không có module LocalAccounts) - đổi tên đăng nhập thật
+                code, out = run_ps(
+                    f"$ErrorActionPreference='Stop'; $u=[adsi]('WinNT://./' + {_q(old)} + ',user'); "
+                    f"$u.Rename({_q(new)}); $u.SetInfo()",
+                    timeout=30)
             self.log(self.log_cfg, out or f"rc={code}")
             if code == 0:
                 self.log(self.log_cfg, "✅ Đổi tên user xong! Đăng xuất để thấy tên mới.")
@@ -1016,6 +1019,19 @@ foreach($e in $ext){
         Áp dụng tuỳ chọn Hiệu năng.
         Kiểm tra service tồn tại trước khi disable, kiểm tra hiberfil trước khi xử lý.
         """
+        # Hỏi xác nhận Meltdown/Spectre TRÊN LUỒNG CHÍNH trước khi chạy nền
+        # (Tkinter không an toàn khi gọi messagebox từ thread khác).
+        melt_ok = False
+        if self._cfg_melt_var.get() and is_admin():
+            melt_ok = messagebox.askyesno(
+                "⚠ CẢNH BÁO BẢO MẬT",
+                "Tắt Meltdown/Spectre mitigation sẽ:\n"
+                "• Tăng hiệu năng CPU ~5-15%\n"
+                "• GIẢM BẢO MẬT trên CPU Intel thế hệ cũ\n\n"
+                "Chỉ thực hiện nếu máy KHÔNG kết nối mạng công cộng!\n\n"
+                "Bạn có chắc chắn?"
+            )
+
         def task():
             self._cfg_log("⚡ Áp dụng Hiệu năng …", right=True)
             admin = is_admin()
@@ -1090,14 +1106,7 @@ foreach($e in $ext){
             if self._cfg_melt_var.get():
                 if not admin:
                     self._cfg_log("  ⚠ Meltdown/Spectre fix — bỏ qua (cần Admin)", right=True)
-                elif not messagebox.askyesno(
-                        "⚠ CẢNH BÁO BẢO MẬT",
-                        "Tắt Meltdown/Spectre mitigation sẽ:\n"
-                        "• Tăng hiệu năng CPU ~5-15%\n"
-                        "• GIẢM BẢO MẬT trên CPU Intel thế hệ cũ\n\n"
-                        "Chỉ thực hiện nếu máy KHÔNG kết nối mạng công cộng!\n\n"
-                        "Bạn có chắc chắn?"
-                ):
+                elif not melt_ok:
                     self._cfg_log("  ⏭ Meltdown/Spectre — người dùng huỷ, bỏ qua", right=True)
                 else:
                     cmds = [
