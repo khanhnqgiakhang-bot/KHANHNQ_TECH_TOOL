@@ -325,6 +325,26 @@ Get-NetAdapter | Where-Object {$_.Status -eq 'Up'} | ForEach-Object {
     "$($_.Name) | $($_.LinkSpeed) | MAC: $($_.MacAddress) | IP: $ip"
 }
 """,
+                "lic":   r"""
+$st = @{0='Chưa kích hoạt';1='Đã kích hoạt';2='Gia hạn OOB';3='Gia hạn OOT';4='Không chính hãng';5='Thông báo (Notification)';6='Gia hạn mở rộng'}
+try {
+  $prods = @(Get-CimInstance SoftwareLicensingProduct -Filter "PartialProductKey IS NOT NULL" -EA Stop)
+} catch {
+  "ERR|$($_.Exception.Message.Trim())"
+  return
+}
+if($prods.Count -eq 0){ "ERR|Không tìm thấy sản phẩm nào có key cài đặt"; return }
+$prods | ForEach-Object {
+    $s = $st[[int]$_.LicenseStatus]; if(-not $s){ $s = "Không rõ ($($_.LicenseStatus))" }
+    $ch = ($_.Description -split ',')[1]
+    if($ch){ $ch = $ch.Trim() } else { $ch = '' }
+    $exp = ''
+    if($_.LicenseStatus -eq 1 -and $_.GracePeriodRemaining -gt 0){
+        $exp = (Get-Date).AddMinutes($_.GracePeriodRemaining).ToString('dd/MM/yyyy')
+    }
+    "LIC|$($_.Name)|$($_.LicenseStatus)|$s|$ch|$($_.PartialProductKey)|$exp"
+}
+""",
                 "temp":  r"""
 try {
     $zones = Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -EA Stop
@@ -363,6 +383,11 @@ try {
                 self.log(log_w, f"  {label}:")
                 for line in cache.get(key, [])[:3]:
                     self.log(log_w, f"    {line}")
+
+            for l in cache.get("lic", []):
+                if l.startswith("LIC|"):
+                    p = l.split("|")
+                    self.log(log_w, f"  🔑 {p[1]}: {p[3] if len(p) > 3 else '?'}")
 
             n_apps = sum(1 for l in cache.get("sw", [])
                          if l.startswith("APP|"))
@@ -573,6 +598,38 @@ try {
                     f"{badge} {st}</span>"
                     f"{detail_html}"
                     f"</td>"
+                    f"</tr>"
+                )
+            return "\n".join(rows)
+
+        # ── License rows ─────────────────────────────────────
+        def license_rows() -> str:
+            raw = cache.get("lic", [])
+            lines = [l for l in raw if l.startswith("LIC|")]
+            if not lines:
+                err = next((l[4:] for l in raw if l.startswith("ERR|")), "")
+                return ("<tr><td colspan='4' class='dim'>"
+                        "Không đọc được thông tin bản quyền"
+                        + (f": {esc(err)}" if err else "")
+                        + "</td></tr>")
+            rows = []
+            for i, line in enumerate(lines[:8]):
+                parts = (line.split("|") + [""] * 7)[1:7]
+                name, code, status, channel, pkey, exp = parts
+                ok = code.strip() == "1"
+                fc, bg, badge = (("#065f46", "#d1fae5", "✅") if ok
+                                 else ("#991b1b", "#fee2e2", "⚠"))
+                status_txt = esc(status) + (f"<br><span class='dim'>Hết hạn: {esc(exp)}</span>" if exp else "")
+                row_bg = "#f9fafb" if i % 2 == 0 else "#ffffff"
+                rows.append(
+                    f"<tr style='background:{row_bg}'>"
+                    f"<td>{esc(name)}</td>"
+                    f"<td><span style='background:{bg};color:{fc};"
+                    f"padding:2px 8px;border-radius:4px;font-size:11px'>"
+                    f"{badge} {status_txt}</span></td>"
+                    f"<td>{esc(channel) or '—'}</td>"
+                    f"<td style='font-family:monospace'>"
+                    f"{'*****-' + esc(pkey) if pkey else '—'}</td>"
                     f"</tr>"
                 )
             return "\n".join(rows)
@@ -799,6 +856,22 @@ try {
         <tr style="background:#f9fafb"><td><strong>Mạng</strong></td>
           <td>{'<br>'.join(cache.get('net',['N/A'])[:3])}</td></tr>
         <tr><td><strong>Nhiệt độ</strong></td><td>{temp_info}</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- License -->
+  <div class="section">
+    <div class="section-title">🔑 Tình trạng bản quyền</div>
+    <table>
+      <thead><tr>
+        <th>Sản phẩm</th>
+        <th>Trạng thái</th>
+        <th>Kênh cấp phép</th>
+        <th>Key (5 ký tự cuối)</th>
+      </tr></thead>
+      <tbody>
+        {license_rows()}
       </tbody>
     </table>
   </div>
