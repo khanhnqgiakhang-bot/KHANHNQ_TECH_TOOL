@@ -14,7 +14,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Self-update flow (cross-cutting)
 
-The version button checks GitHub Releases at startup (background, 8 s timeout). When running from EXE it downloads the release `.zip`, extracts it, exits, and a detached PowerShell waits for the EXE to unlock, overwrites the install folder, and relaunches (log: `%TEMP%\KhanhToolUpdate\update.log`). Invariants to preserve: downloads only from GitHub hosts (`github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`), zip extraction guarded against path traversal, package must contain `KHANHNQ_TECH_TOOL.exe`. So the release zip layout produced by CI is a contract with the updater.
+The version button checks GitHub Releases at startup (background, 8 s timeout). When running from EXE it downloads the release `.zip`, extracts it, exits, and a detached PowerShell waits for the EXE to unlock, overwrites the install folder, and relaunches (log: `%TEMP%\KhanhToolUpdate\update.log`). Invariants to preserve: downloads only from GitHub hosts (`github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `codeload.github.com`), zip extraction guarded against path traversal, package must contain `KHANHNQ_TECH_TOOL.exe`. So the release zip layout produced by CI is a contract with the updater.
 
 ## Office macro cleaning (`features/docx/`, `features/docx_convert.py`)
 
