@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Additions to AGENTS.md
 
 - Runtime is Python 3.9+ **stdlib only** — don't add third-party dependencies to the app (PyInstaller is build-only).
-- App version lives in `khanh_tool/core/constants.py` (`APP_VERSION`, e.g. `v5.19.0-stable`); README states it too, keep both in sync when bumping.
+- App version lives in `khanh_tool/core/constants.py` (`APP_VERSION`, e.g. `v5.19.1-stable`); README states it too, keep both in sync when bumping.
 - All tests live in `tests/test_core.py`. Single test: `python -m unittest tests.test_core.<TestClass>.<test_method> -v`.
 - Manual build without `BUILD.bat` (from `khanh_tool\`):
   `python -m PyInstaller --workpath build_temp --distpath dist --noconfirm --clean build.spec`

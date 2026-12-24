@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
 import html as _html
-import threading, os, re, time, hashlib, shutil, tempfile, zlib, webbrowser, json, random, urllib.request, ctypes
+import threading, os, re, time, hashlib, shutil, tempfile, zlib, json, random, urllib.request, ctypes
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from typing import Callable
@@ -14,7 +14,7 @@ from khanh_tool.core.constants import C, ITEM_KEYS, IGNORE_USERS, DNS_PRESETS, _
 from khanh_tool.core.models import Item, build_items, SESSION, session_record, OptAction, SessionLog
 from khanh_tool.core.system import (
     is_admin, is_winpe, sys_drive, fmt_size, get_dir_size,
-    safe_path, safe_copy2, classify_error, shorten_path,
+    safe_path, safe_copy2, classify_error, shorten_path, open_like_double_click,
 )
 from khanh_tool.core.command_runner import runner, CmdResult
 from khanh_tool.core.system import is_admin as _check_admin
@@ -457,8 +457,7 @@ try {
                                "success", str(fpath))
                 self.root.after(0, lambda: self._ho_status_var.set(
                     f"✅ {fname} — Nhấn 🖨 Mở báo cáo để xem và in"))
-                self.root.after(200,
-                    lambda: webbrowser.open(fpath.as_uri()))
+                self.root.after(200, self._ho_open_last_report)
             except Exception as e:
                 self.log(log_w, f"❌ Lỗi ghi file: {e}")
                 self.root.after(0, lambda: self._ho_status_var.set(
@@ -474,7 +473,12 @@ try {
     def _ho_open_last_report(self) -> None:
         """Mở báo cáo HTML vừa tạo trong trình duyệt mặc định."""
         if self._ho_last_report_path and Path(self._ho_last_report_path).exists():
-            webbrowser.open(Path(self._ho_last_report_path).as_uri())
+            try:
+                open_like_double_click(self._ho_last_report_path)
+            except OSError as e:
+                messagebox.showerror(
+                    "Không mở được báo cáo",
+                    f"{e}\n\nMở trực tiếp file này:\n{self._ho_last_report_path}")
         else:
             messagebox.showinfo("Chưa có báo cáo",
                                 "Nhấn 📄 Tạo Báo cáo HTML trước.")

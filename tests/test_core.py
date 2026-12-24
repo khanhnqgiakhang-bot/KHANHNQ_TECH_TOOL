@@ -605,6 +605,20 @@ class HealthScoreTests(unittest.TestCase):
         self.assertNotIn("So sánh trước và sau", health_section(snap, None))
 
 
+class OpenFileTests(unittest.TestCase):
+    def test_path_is_quoted_and_missing_file_is_reported(self):
+        from khanh_tool.core import system
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(system.subprocess, "Popen") as popen:
+            f = Path(d) / "BanGiao_Khách A, B.html"
+            with self.assertRaises(OSError):
+                system.open_like_double_click(f)
+            popen.assert_not_called()
+            f.write_text("x", encoding="utf-8")
+            system.open_like_double_click(f)
+            self.assertTrue(popen.call_args[0][0].endswith(f'" "{f.resolve()}"'))
+
+
 class OptimizeUndoTests(unittest.TestCase):
     """Khoa registry tam trong HKCU va lenh gia lap, khong doi cai dat that."""
 

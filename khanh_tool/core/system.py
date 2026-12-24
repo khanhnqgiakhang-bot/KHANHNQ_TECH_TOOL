@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import subprocess
 import time
 from pathlib import Path
 
@@ -164,3 +165,19 @@ def shorten_path(p: str, max_len: int = 70) -> str:
     tail = "/".join(parts[-2:])
     combined = f"{head}/.../{tail}".replace("/", "\\")
     return combined if len(combined) <= max_len else p[:max_len - 3] + "..."
+
+
+def open_like_double_click(path: str | Path) -> None:
+    """
+    Mo file bang ung dung mac dinh, giong bam dup trong Explorer.
+
+    Tool chay quyen Admin; os.startfile/webbrowser mo trinh duyet cung quyen
+    Admin va co may khong hien gi. Dua qua explorer.exe thi Explorer dang chay
+    (quyen thuong) mo file. Khong mo duoc -> OSError.
+    """
+    path = Path(path).resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"Không tìm thấy file: {path}")
+    explorer = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "explorer.exe"
+    # Luon dat trong ngoac kep: explorer coi dau phay la ngan cach tham so
+    subprocess.Popen(f'"{explorer}" "{path}"')
