@@ -4,9 +4,11 @@ import base64
 import json
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 import webbrowser
 from dataclasses import dataclass
@@ -30,7 +32,86 @@ def _norm(v: str) -> tuple[int, ...]:
     return tuple(nums or [0])
 
 
+def _is_cert_error(e: BaseException) -> bool:
+    return isinstance(e, ssl.SSLCertVerificationError) or \
+        isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError)
+
+
+def _warm_root_store(url: str) -> None:
+    """
+    De Windows tu tai chung chi goc con thieu.
+
+    Python chi doc kho chung chi co san; Windows moi cai thuong thieu root cua GitHub
+    va chi tai ve khi mot ung dung dung Schannel (PowerShell, trinh duyet) truy cap.
+    """
+    from khanh_tool.core.command_runner import runner
+    runner.ps(
+        "$ProgressPreference='SilentlyContinue';"
+        "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12;"
+        f"try{{Invoke-WebRequest -UseBasicParsing -Method Head -TimeoutSec 15 -Uri {_ps_quote(url)}|Out-Null}}catch{{}}",
+        timeout=40,
+    )
+
+
+def _open(req: urllib.request.Request, timeout: int):
+    """urlopen co xac thuc chung chi; thieu chung chi goc thi nho Windows tai ve roi thu lai 1 lan."""
+    try:
+        return urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context())
+    except urllib.error.URLError as e:
+        if not _is_cert_error(e):
+            raise
+        log_update(f"Loi chung chi, nho Windows tai chung chi goc: {e}")
+        _warm_root_store(req.full_url)
+        return urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context())
+
+
+def explain_error(e: BaseException) -> str:
+    """Thong bao de hieu, kem loi goc."""
+    reason = getattr(e, "reason", None)
+    if _is_cert_error(e):
+        hint = ("Không xác thực được chứng chỉ GitHub. Kiểm tra ngày giờ máy, chạy Windows Update, "
+                "hoặc phần mềm diệt virus/proxy đang can thiệp HTTPS.")
+    elif isinstance(e, urllib.error.HTTPError):
+        hint = "GitHub từ chối yêu cầu, thử lại sau."
+    elif isinstance(e, TimeoutError) or isinstance(reason, TimeoutError):
+        hint = "GitHub không phản hồi kịp. Kiểm tra mạng rồi thử lại."
+    elif isinstance(e, urllib.error.URLError):
+        hint = "Không kết nối được GitHub. Kiểm tra mạng, DNS hoặc tường lửa."
+    else:
+        return str(e)
+    return f"{hint}\n({e})"
+
+
+def _latest_without_api(timeout: int) -> UpdateInfo:
+    """Du phong khi API bi gioi han luot (60 lan/gio/IP): doc tag tu link /releases/latest."""
+    req = urllib.request.Request(
+        f"https://github.com/{GITHUB_REPO}/releases/latest",
+        headers={"User-Agent": "KHANHNQ-Tech-Tool-Updater"},
+    )
+    with _open(req, timeout) as resp:
+        url = resp.geturl()
+    m = re.search(r"/releases/tag/(v[\w.\-]+)$", url)
+    if not m:
+        raise UpdateError(f"Khong doc duoc phien ban moi nhat tu {url}")
+    tag = m.group(1)
+    # Ten file do .github/workflows/release.yml quy dinh
+    asset = f"https://github.com/{GITHUB_REPO}/releases/download/{tag}/KHANHNQ_TECH_TOOL-{tag}-windows.zip"
+    return UpdateInfo(_norm(tag) > _norm(APP_VERSION), APP_VERSION, tag, url, "", asset)
+
+
 def check_for_update(timeout: int = 8) -> UpdateInfo:
+    """Kiem tra ban moi. UpdateError kem huong dan neu that bai."""
+    try:
+        return _check_for_update(timeout)
+    except UpdateError as e:
+        log_update(f"Kiem tra ban moi that bai: {e}")
+        raise
+    except Exception as e:
+        log_update(f"Kiem tra ban moi that bai: {e!r}")
+        raise UpdateError(explain_error(e)) from e
+
+
+def _check_for_update(timeout: int) -> UpdateInfo:
     current = APP_VERSION
     if "YOUR_GITHUB_USER" in (GITHUB_REPO or ""):
         return UpdateInfo(False, current, current, GITHUB_RELEASES_URL, "Chưa cấu hình GITHUB_REPO.")
@@ -38,8 +119,13 @@ def check_for_update(timeout: int = 8) -> UpdateInfo:
         GITHUB_RELEASES_API,
         headers={"Accept": "application/vnd.github+json", "User-Agent": "KHANHNQ-Tech-Tool-Updater"},
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    try:
+        with _open(req, timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as e:
+        if e.code not in (403, 429):
+            raise
+        return _latest_without_api(timeout)
     tag = str(data.get("tag_name") or data.get("name") or "").strip()
     latest = tag or current
     html_url = str(data.get("html_url") or GITHUB_RELEASES_URL)
@@ -188,7 +274,7 @@ def download_asset(
     limit = _MAX_DOWNLOAD_MB * 1024 * 1024
     done = 0
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp, open(dest, "wb") as f:
+        with _open(req, timeout) as resp, open(dest, "wb") as f:
             total = int(resp.headers.get("Content-Length") or 0)
             while True:
                 chunk = resp.read(64 * 1024)
@@ -208,7 +294,7 @@ def download_asset(
         raise
     except Exception as e:
         dest.unlink(missing_ok=True)
-        raise UpdateError(f"Tai that bai: {e}") from e
+        raise UpdateError(f"Tai that bai: {explain_error(e)}") from e
 
     if not dest.is_file() or dest.stat().st_size == 0:
         raise UpdateError("File tai ve rong hoac khong ton tai")

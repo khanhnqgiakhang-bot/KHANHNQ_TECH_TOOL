@@ -17,6 +17,7 @@ from khanh_tool.core.system import (
 )
 from khanh_tool.core.command_runner import runner, CmdResult
 from khanh_tool.core.system import is_admin as _check_admin
+from khanh_tool.services import printer_share
 
 # Compatibility shims for old code
 def run_cmd(cmd, timeout=180, _silent=False):
@@ -146,7 +147,9 @@ class PrinterMixin:
 
             ("0x00000709",  "#ef4444",
              "Cannot set default printer",
-             "Không đặt được máy in mặc định. Fix registry Device/LegacyDefaultPrinterMode.",
+             "Không kết nối được máy in chia sẻ hoặc không đặt được máy in mặc định. "
+             "Bật RPC qua Named Pipes + restart Spooler (nên chạy trên cả máy chủ lẫn máy trạm). "
+             "Nhập tên máy in nếu muốn đặt làm mặc định, để trống nếu chỉ sửa kết nối.",
              self._print_fix_709, True),
 
             ("0x00000040",  "#f97316",
@@ -215,6 +218,17 @@ class PrinterMixin:
              self._print_fix_slow, False),
         ]
 
+        self._print_name_var = tk.StringVar()
+
+        def _name_row(box):
+            r = R(box)
+            self._label(r, "Tên máy in:")
+            self._entry(r, self._print_name_var, width=24)
+            self._btn(r, "📋 Lấy danh sách", self._print_fill_names)
+
+        # Cac ban sua can (hoac nhan them) ten may in
+        named = (self._print_fix_709, self._print_fix_driver_corrupt, self._print_fix_offline)
+
         ld.tab("🔴 Lỗi thường gặp")
         for code, _color, short, detail, handler, need_admin in FIXES:
             is_hex = code.startswith("0x")
@@ -223,7 +237,10 @@ class PrinterMixin:
                           (f"{code} — {detail}" if is_hex else f"{short}. {detail}")
                           + ("\n🔒 Cần quyền Administrator." if need_admin else ""),
                           tag=code if is_hex else "", tag_color="text_dim")
+            if handler in named:
+                _name_row(box)
             self._btn(R(box), "▶ Sửa ngay", handler, accent=True)
+        self._print_share_ui(ld, R)
         box = ld.item("Tất cả", "Sửa tổng hợp (All-in-One)",
                       "Chạy lần lượt các bản sửa phổ biến: RPC, firewall, spooler, registry. "
                       "Dùng khi không rõ mã lỗi.", tag="khuyến nghị", tag_color="success")
@@ -242,14 +259,6 @@ class PrinterMixin:
             self._btn(R(ld.item("Print Spooler", title, tip)), "▶ Chạy", cmd, accent=True)
 
         ld.tab("💿 Driver")
-        self._print_name_var = tk.StringVar()
-
-        def _name_row(box):
-            r = R(box)
-            self._label(r, "Tên máy in:")
-            self._entry(r, self._print_name_var, width=24)
-            self._btn(r, "📋 Lấy danh sách", self._print_fill_names)
-
         for title, cmd, tip, need_name, tag in [
             ("Xoá driver 1 máy in", self._print_remove_one_driver, "Gỡ driver của máy in đã chọn.", True, ""),
             ("Cài lại máy in", self._print_reinstall_printer, "Xoá rồi tự thêm lại máy in theo tên đã nhập.", True, ""),
@@ -750,23 +759,223 @@ $all | Where-Object { -not $_.Present } | ForEach-Object {
         if hasattr(self, "tq"): self.tq.submit("general", task)
         else: threading.Thread(target=task, daemon=True).start()
 
+    # ── Them may in chia se qua Local Port ────────────────────────
+
+    def _print_share_ui(self, ld, R):
+        self._share_host_var = tk.StringVar()
+        self._share_name_var = tk.StringVar()
+        self._share_driver_var = tk.StringVar()
+        self._share_label_var = tk.StringVar()
+        self._share_infs: dict = {}      # {ten driver: file .inf}, chi doc/ghi tren main thread
+
+        box = ld.item("Máy in chia sẻ", "Thêm máy in chia sẻ (Local Port)",
+                      "Dùng khi vẫn bị 0x00000709 / 0x0000011b, hoặc Local Port báo "
+                      "'The parameter is incorrect'. Chạy trên máy trạm: tự tạo port, cài driver, "
+                      "thêm máy in, tắt bidirectional.\n🔒 Cần quyền Administrator.",
+                      tag="khuyến nghị", tag_color="success")
+        r = R(box)
+        self._label(r, "1. IP/tên máy chủ:")
+        self._entry(r, self._share_host_var, width=18)
+        self._btn(r, "🔍 Quét máy in", self._print_share_scan)
+        r = R(box)
+        self._label(r, "2. Tên chia sẻ:")
+        self._share_combo = ttk.Combobox(r, textvariable=self._share_name_var, width=28)
+        self._share_combo.pack(side=tk.LEFT, padx=self._px(4))
+        r = R(box)
+        self._label(r, "3. Driver:")
+        self._share_drv_combo = ttk.Combobox(r, textvariable=self._share_driver_var, width=28, state="readonly")
+        self._share_drv_combo.pack(side=tk.LEFT, padx=self._px(4))
+        self._btn(r, "📁 Thư mục driver", self._print_share_pick_folder)
+        self._btn(r, "📋 Đã cài", self._print_share_installed)
+        r = R(box)
+        self._label(r, "4. Tên hiển thị (tùy chọn):")
+        self._entry(r, self._share_label_var, width=24)
+        self._btn(R(box), "▶ Thêm máy in", self._print_share_add, accent=True)
+
+    def _print_share_set_drivers(self, found: dict):
+        """Nap danh sach driver vao combobox (main thread)."""
+        names = sorted(found, key=str.lower)
+        self._share_infs = dict(found)
+        self._share_drv_combo.configure(values=names)
+        # Chi tu chon khi khong the nham; con lai de nguoi dung chon dung model
+        self._share_driver_var.set(names[0] if len(names) == 1 else "")
+        if names:
+            self._print_log(f"  ✅ {len(names)} driver: {', '.join(names[:6])}" + (" …" if len(names) > 6 else ""))
+            if len(names) > 1:
+                self._print_log("  ℹ Chọn đúng model máy in ở ô Driver (ưu tiên bản không có chữ XPS)")
+        else:
+            self._print_log("  ⚠ Không thấy driver máy in phù hợp (cần thư mục đã giải nén, có file .inf)")
+
+    def _print_share_scan(self):
+        try:
+            host = printer_share.parse_host(self._share_host_var.get())
+        except ValueError as e:
+            self._print_log(f"  ⚠ {e}")
+            return
+        self._print_log(f"🔍 Quét máy in chia sẻ trên {host} …")
+
+        def task():
+            try:
+                shares = printer_share.list_print_shares(host)
+            except OSError as e:
+                self._print_log(f"  ❌ {e}")
+                return
+
+            def ui():
+                self._share_combo.configure(values=shares)
+                self._share_name_var.set(shares[0] if len(shares) == 1 else "")
+            self.root.after(0, ui)
+            self._print_log(f"  ✅ Tìm thấy: {', '.join(shares)}" if shares
+                            else "  ⚠ Kết nối được nhưng máy chủ chưa chia sẻ máy in nào")
+        self.tq.submit("general", task)
+
+    def _print_share_pick_folder(self):
+        folder = filedialog.askdirectory(title="Chọn thư mục driver đã giải nén")
+        if not folder:
+            return
+        self._print_log(f"📁 Tìm driver trong {folder} …")
+
+        def task():
+            found = printer_share.scan_driver_folder(folder)
+            self.root.after(0, lambda: self._print_share_set_drivers(found))
+        self.tq.submit("general", task)
+
+    def _print_share_installed(self):
+        self._print_log("📋 Driver máy in đã cài:")
+
+        def task():
+            _, out = run_ps("Get-PrinterDriver | Select-Object -ExpandProperty Name", timeout=30)
+            found = {l.strip(): "" for l in (out or "").splitlines() if l.strip()}
+            self.root.after(0, lambda: self._print_share_set_drivers(found))
+        self.tq.submit("general", task)
+
+    def _print_share_add(self):
+        if not self._print_require_admin("thêm máy in chia sẻ"):
+            return
+        try:
+            host = printer_share.parse_host(self._share_host_var.get())
+            share = self._share_name_var.get().strip()
+            unc = printer_share.make_unc(host, share)
+        except ValueError as e:
+            self._print_log(f"  ⚠ {e}")
+            return
+        driver = self._share_driver_var.get().strip()
+        if not driver:
+            self._print_log("  ⚠ Chọn driver ở bước 3 trước!")
+            return
+        inf = self._share_infs.get(driver, "")
+        label = self._print_safe_name(self._share_label_var.get()) or f"{share} ({host})"
+        self._print_log(f"🖨 Thêm máy in {unc} …")
+
+        def task():
+            try:
+                shares = printer_share.list_print_shares(host)
+                if share.lower() not in [s.lower() for s in shares]:
+                    self._print_log(f"  ❌ Máy chủ không có máy in chia sẻ '{share}'. Đang có: {', '.join(shares) or 'không có'}")
+                    return
+                created = printer_share.add_local_port(unc)
+            except OSError as e:
+                self._print_log(f"  ❌ {e}")
+                return
+            self._print_log(f"  ✅ Port {'đã tạo' if created else 'đã có sẵn'}: {unc}")
+            if created:
+                self._print_spooler_restart_safe()
+            if inf:
+                rc, out = run_cmd_safe(["pnputil", "/add-driver", inf, "/install"], timeout=180)
+                self._print_log(f"  ℹ Nạp driver {Path(inf).name} (rc={rc})")
+                if rc not in (0, 259, 3010):
+                    for l in (out or "").splitlines()[-4:]:
+                        if l.strip():
+                            self._print_log(f"    {l.strip()}")
+            _, out = run_ps(printer_share.add_printer_script(unc, driver, label), timeout=120)
+            lines = [l.strip() for l in (out or "").splitlines() if l.strip()]
+            if not lines or lines[-1] != "OK":
+                for l in lines[:6] or ["PowerShell không trả kết quả"]:
+                    self._print_log(f"    {l[:200]}")
+                self._print_log("❌ Chưa thêm được máy in — xem lỗi ở trên. Có thể sửa rồi bấm lại.")
+                return
+            for l in lines[:-1]:
+                self._print_log(f"  ⚠ {l[:200]}")
+            self.root.after(0, lambda: self._print_name_var.set(label))
+            self._print_log(f"✅ Đã thêm '{label}' — bấm [🖨 In Test Page] để in thử!")
+        self.tq.submit("general", task)
+
+    def _print_default_ps(self, name: str) -> str:
+        """Script đặt máy in mặc định; dòng cuối in ra OK / NOTFOUND / FAIL."""
+        return f"""
+$n = '{self._print_ps_quote(name)}'
+$p = $null
+for ($i = 0; $i -lt 10 -and -not $p; $i++) {{
+  if ($i) {{ Start-Sleep -Seconds 1 }}
+  $p = Get-CimInstance Win32_Printer -EA SilentlyContinue | Where-Object {{ $_.Name -eq $n }} | Select-Object -First 1
+}}
+if (-not $p) {{ 'NOTFOUND'; exit 0 }}
+try {{ Invoke-CimMethod -InputObject $p -MethodName SetDefaultPrinter -EA Stop | Out-Null }} catch {{ $_.Exception.Message }}
+$d = Get-CimInstance Win32_Printer -EA SilentlyContinue | Where-Object {{ $_.Default }} | Select-Object -First 1
+if ($d -and $d.Name -eq $n) {{ 'OK' }} else {{ 'FAIL' }}
+"""
+
+    def _print_set_default(self, name: str) -> str:
+        """Đặt máy in mặc định, trả về OK / NOTFOUND / FAIL."""
+        _, out = run_ps(self._print_default_ps(name), timeout=60)
+        lines = [l.strip() for l in (out or "").splitlines() if l.strip()]
+        status = lines[-1] if lines and lines[-1] in ("OK", "NOTFOUND") else "FAIL"
+        if status == "FAIL":
+            for l in lines:
+                if l != "FAIL":
+                    self._print_log(f"    {l[:200]}")
+        return status
+
     def _print_fix_709(self):
+        """0x709: RPC Named Pipes cho máy in chia sẻ + (nếu có tên) đặt máy in mặc định."""
         if not self._print_require_admin("sửa lỗi 0x00000709"):
             return
-        self._print_log("🔧 Fix 0x00000709 — Đặt lại máy in mặc định …")
+        # Giu nguyen dau \\ cua may in mang (\\MAY\MayIn), khong qua _print_safe_name
+        name = self._print_name_var.get().strip()
+        self._print_log("🔧 Fix 0x00000709 — RPC máy in chia sẻ + máy in mặc định …")
+
         def task():
-            name = self._print_safe_name(self._print_name_var.get())
-            if not name:
-                self._print_log("  ⚠ Nhập tên máy in vào ô 'Tên máy in' trước!")
-                return
-            ps_name = self._print_ps_quote(name)
-            rc_p, port_out = run_ps(f"(Get-Printer -Name '{ps_name}' -EA SilentlyContinue).PortName", timeout=15)
-            port = (port_out or "").strip().splitlines()[0].strip() if (port_out or "").strip() else ""
-            run_cmd_safe(["reg", "add", r"HKCU\Software\Microsoft\Windows NT\CurrentVersion\Windows", "/v", "LegacyDefaultPrinterMode", "/t", "REG_DWORD", "/d", "1", "/f"], timeout=10)
-            if port:
-                run_cmd_safe(["reg", "add", r"HKCU\Software\Microsoft\Windows NT\CurrentVersion\Windows", "/v", "Device", "/t", "REG_SZ", "/d", f"{name},winspool,{port}", "/f"], timeout=10)
-            run_ps(f"try {{ Set-Printer -Name '{ps_name}' -IsDefault $true -EA Stop; 'OK' }} catch {{ $_.Exception.Message }}", timeout=20)
-            self._print_log(f"✅ Fix 0x00000709 xong — '{name}' đặt làm mặc định" + (f" (port={port})" if port else "") + "!")
+            ok = True
+
+            def _reg(args, label):
+                nonlocal ok
+                rc, _ = run_cmd_safe(["reg", "add", *args, "/f"], timeout=10)
+                ok = ok and rc == 0
+                self._print_log(f"  {'✅' if rc == 0 else '⚠'} {label} (rc={rc})")
+
+            pol = r"HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Printers\RPC"
+            win = r"HKCU\Software\Microsoft\Windows NT\CurrentVersion\Windows"
+            # May tram ket noi qua Named Pipes; may chu nghe ca Named Pipes lan TCP (0x7)
+            _reg([pol, "/v", "RpcUseNamedPipeProtocol", "/t", "REG_DWORD", "/d", "1"],
+                 "Máy trạm: kết nối qua Named Pipes")
+            _reg([pol, "/v", "RpcProtocols", "/t", "REG_DWORD", "/d", "7"],
+                 "Máy chủ: nhận Named Pipes + TCP")
+            _reg([win, "/v", "LegacyDefaultPrinterMode", "/t", "REG_DWORD", "/d", "1"],
+                 "Tắt Windows tự quản lý máy in mặc định")
+            self._print_spooler_restart_safe()
+
+            if name:
+                status = self._print_set_default(name)
+                if status == "FAIL":
+                    self._print_log("  ↻ Xóa giá trị máy in mặc định cũ rồi thử lại …")
+                    run_cmd_safe(["reg", "delete", win, "/v", "Device", "/f"], timeout=10)
+                    status = self._print_set_default(name)
+                if status == "OK":
+                    self._print_log(f"  ✅ Máy in mặc định: {name}")
+                elif status == "NOTFOUND":
+                    ok = False
+                    self._print_log(f"  ❌ Không thấy máy in '{name}' — bấm [📋 Lấy danh sách] để lấy đúng tên")
+                else:
+                    ok = False
+                    self._print_log(f"  ❌ Chưa đặt được '{name}' làm mặc định")
+            else:
+                self._print_log("  ℹ Không nhập tên máy in — bỏ qua bước đặt mặc định")
+
+            self._print_log("  ℹ Máy in chia sẻ: chạy bản sửa này trên cả máy chủ cắm máy in, rồi kết nối lại.")
+            if ok:
+                self._print_log("✅ Fix 0x00000709 xong — thử lại!")
+            else:
+                self._print_log("⚠ Fix 0x00000709 chưa hoàn tất — xem các dòng lỗi ở trên.")
         if hasattr(self, "tq"):
             self.tq.submit("general", task)
         else:

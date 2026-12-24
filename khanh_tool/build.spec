@@ -66,6 +66,7 @@ a = Analysis(
         'khanh_tool.services.__init__',
         'khanh_tool.services.base_service',
         'khanh_tool.services.network_service',
+        'khanh_tool.services.printer_share',
         'khanh_tool.services.dashboard_service',
         'khanh_tool.services.system_service',
         'khanh_tool.services.user_service',

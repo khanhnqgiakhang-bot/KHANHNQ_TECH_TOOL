@@ -1,13 +1,19 @@
 """Test toi thieu cho cac phan logic quan trong. Chay: python -m unittest -v (tu thu muc goc)."""
+import io
+import ssl
 import tempfile
 import unittest
+import urllib.error
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 from khanh_tool.core import updater
 from khanh_tool.core.models import CmdAction, OptAction, PsAction
 from khanh_tool.core.optimize_catalog import optimize_catalog
+from khanh_tool.features import printer
 from khanh_tool.features.docx import engine
+from khanh_tool.services import printer_share
 
 
 class UpdaterTests(unittest.TestCase):
@@ -56,11 +62,158 @@ class UpdaterTests(unittest.TestCase):
         base = updater.update_work_dir()
         self.assertTrue(base.is_dir())
 
+    def _check(self, *responses):
+        """Chay check_for_update voi chuoi phan hoi gia lap cua urlopen."""
+        with mock.patch.object(updater.urllib.request, "urlopen", side_effect=list(responses)) as opened, \
+                mock.patch.object(updater, "_warm_root_store") as warm, \
+                mock.patch.object(updater, "log_update"):
+            try:
+                return updater.check_for_update(), warm, opened
+            except updater.UpdateError as e:
+                return e, warm, opened
+
+    CERT = urllib.error.URLError(ssl.SSLCertVerificationError("unable to get local issuer certificate"))
+
+    def test_missing_root_is_fetched_then_retried(self):
+        ok = io.BytesIO(b'{"tag_name": "v99.0.0"}')
+        res, warm, opened = self._check(self.CERT, ok)
+        self.assertTrue(res.has_update)
+        warm.assert_called_once()
+        for call in opened.call_args_list:   # khong bao gio tat xac thuc
+            self.assertEqual(call.kwargs["context"].verify_mode, ssl.CERT_REQUIRED)
+            self.assertTrue(call.kwargs["context"].check_hostname)
+
+    def test_cert_error_twice_is_explained(self):
+        res, warm, opened = self._check(self.CERT, self.CERT)
+        self.assertIsInstance(res, updater.UpdateError)
+        self.assertIn("chứng chỉ", str(res))
+        self.assertEqual(opened.call_count, 2)
+
+    def test_network_error_does_not_touch_cert_store(self):
+        res, warm, _ = self._check(urllib.error.URLError(OSError("getaddrinfo failed")))
+        self.assertIsInstance(res, updater.UpdateError)
+        warm.assert_not_called()
+
+    def test_rate_limit_falls_back_to_release_page(self):
+        page = io.BytesIO(b"")
+        page.geturl = lambda: "https://github.com/x/y/releases/tag/v99.1.0"
+        limit = urllib.error.HTTPError("u", 403, "rate limit exceeded", None, None)
+        res, _, _ = self._check(limit, page)
+        self.assertTrue(res.has_update)
+        self.assertTrue(res.asset_url.endswith("/v99.1.0/KHANHNQ_TECH_TOOL-v99.1.0-windows.zip"))
+
     def test_download_rejects_bad_hosts(self):
         for url in ("http://github.com/a.zip", "https://evil.com/a.zip",
                     "https://github.com.evil.com/a.zip"):
             with self.assertRaises(updater.UpdateError, msg=url):
                 updater.download_asset(url, Path(tempfile.gettempdir()) / "kt_x.zip")
+
+
+class PrinterFix709Tests(unittest.TestCase):
+    def _run(self, name, ps_outputs):
+        app = printer.PrinterMixin()
+        logs, cmds, outs = [], [], list(ps_outputs)
+        app._print_log = logs.append
+        app._print_require_admin = lambda *_: True
+        app._print_spooler_restart_safe = lambda: None
+        app._print_name_var = mock.Mock(get=lambda: name)
+        app.tq = mock.Mock(submit=lambda _slot, fn: fn())
+        with mock.patch.object(printer, "run_cmd_safe", lambda a, timeout=0: (cmds.append(a), (0, ""))[1]), \
+                mock.patch.object(printer, "run_ps", lambda s, timeout=0: (0, outs.pop(0))):
+            app._print_fix_709()
+        return "\n".join(logs), [c for c in cmds if c[1] == "delete"], cmds
+
+    def test_runs_without_name(self):
+        log, deleted, cmds = self._run("", [])
+        self.assertIn("✅ Fix 0x00000709 xong", log)
+        self.assertTrue(any("RpcUseNamedPipeProtocol" in c for c in cmds))
+        self.assertFalse(deleted)
+
+    def test_failure_is_not_reported_as_success(self):
+        log, deleted, _ = self._run("HP", ["Access denied\nFAIL", "FAIL"])
+        self.assertEqual(len(deleted), 1)
+        self.assertNotIn("✅ Fix 0x00000709 xong", log)
+
+    def test_retry_then_ok(self):
+        log, _, _ = self._run("HP", ["FAIL", "OK"])
+        self.assertIn("✅ Fix 0x00000709 xong", log)
+
+    def test_network_name_kept(self):
+        s = printer.PrinterMixin()._print_default_ps(r"\\PC\May'In")
+        self.assertIn(r"'\\PC\May''In'", s)
+
+
+class PrinterShareTests(unittest.TestCase):
+    INF = """[Version]
+Class=Printer ; loai
+[Manufacturer]
+%Mfg%=Canon,NTamd64,NTx86.6.0
+[Canon.NTamd64]
+"Canon G1010 series" = INST,USB\\X
+%Xps% = INST2
+"{D20EA372-DD35-4950-9ED8-A6335AFE79F0}" = INST3
+[Canon.NTx86.6.0]
+"Canon 32bit" = INST
+[Strings]
+Mfg="Canon"
+Xps="Canon G1010 series XPS"
+"""
+
+    def test_paths(self):
+        self.assertEqual(printer_share.make_unc(r"\\192.168.1.10\x", " MayIn1 "), r"\\192.168.1.10\MayIn1")
+        for host, share in (("", "a"), ("a b", "c"), ("pc;x", "c"), ("pc", ""), ("pc", "a\\b"), ("pc", "a,b")):
+            with self.assertRaises(ValueError, msg=(host, share)):
+                printer_share.make_unc(host, share)
+
+    def test_inf_models_by_arch_and_encoding(self):
+        with tempfile.TemporaryDirectory() as d:
+            for enc in ("utf-8", "utf-16"):
+                p = Path(d) / f"{enc}.inf"
+                p.write_text(self.INF, encoding=enc)
+                self.assertEqual(printer_share.inf_models(p, "AMD64"),
+                                 ["Canon G1010 series", "Canon G1010 series XPS"])
+                self.assertEqual(printer_share.inf_models(p, "x86"), ["Canon 32bit"])
+            other = Path(d) / "net.inf"
+            other.write_text(self.INF.replace("Class=Printer", "Class=Net"), encoding="utf-8")
+            self.assertEqual(printer_share.inf_models(other, "AMD64"), [])
+
+    def test_script_quotes_names(self):
+        s = printer_share.add_printer_script(r"\\PC\May'In", "D", "N")
+        self.assertIn(r"'\\PC\May''In'", s)
+
+    def _add(self, ps_out, shares=("MayIn1",)):
+        app = printer.PrinterMixin()
+        logs = []
+        app._print_log = logs.append
+        app._print_require_admin = lambda *_: True
+        app._print_spooler_restart_safe = lambda: None
+        app.tq = mock.Mock(submit=lambda _slot, fn: fn())
+        app.root = mock.Mock(after=lambda _ms, fn: fn())
+        app._print_name_var = mock.Mock()
+        for attr, val in (("host", "192.168.1.10"), ("name", "MayIn1"), ("driver", "G1010"), ("label", "")):
+            setattr(app, f"_share_{attr}_var", mock.Mock(get=lambda v=val: v))
+        app._share_infs = {"G1010": "C:/d/g.inf"}
+        with mock.patch.object(printer.printer_share, "list_print_shares", return_value=list(shares)), \
+                mock.patch.object(printer.printer_share, "add_local_port", return_value=True) as port, \
+                mock.patch.object(printer, "run_cmd_safe", return_value=(0, "")), \
+                mock.patch.object(printer, "run_ps", return_value=(0, ps_out)):
+            app._print_share_add()
+        return "\n".join(logs), port
+
+    def test_add_flow(self):
+        log, port = self._add("OK")
+        port.assert_called_once_with(r"\\192.168.1.10\MayIn1")
+        self.assertIn("✅ Đã thêm", log)
+
+    def test_add_failure_reported(self):
+        log, _ = self._add("LOI: x")
+        self.assertIn("❌ Chưa thêm được", log)
+        self.assertNotIn("✅ Đã thêm", log)
+
+    def test_unknown_share_changes_nothing(self):
+        log, port = self._add("OK", shares=("Khac",))
+        port.assert_not_called()
+        self.assertIn("❌", log)
 
 
 class DocxEngineTests(unittest.TestCase):
