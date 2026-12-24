@@ -451,7 +451,9 @@ class OptimizeMixin:
 
             # Snapshot important registry keys
             try:
-                snap_dir = Path(os.environ.get("TEMP", r"C:\Windows\Temp"))
+                # Khong de trong %TEMP%: muc "Don %TEMP%" se xoa mat
+                snap_dir = optimize_undo.store_path().with_name("reg_du_phong")
+                snap_dir.mkdir(parents=True, exist_ok=True)
                 ts = time.strftime("%Y%m%d_%H%M%S")
                 keys = [
                     r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
@@ -459,10 +461,12 @@ class OptimizeMixin:
                     r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power",
                     r"HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection",
                 ]
+                saved = 0
                 for i, k in enumerate(keys):
                     out = snap_dir / f"KhanhTool_Snap_{ts}_{i}.reg"
-                    runner.cmd(["reg", "export", k, str(out), "/y"], timeout=15)
-                self.log(self.log_opt, f"  💾 Đã export snapshot registry: {snap_dir}\\KhanhTool_Snap_{ts}_*.reg")
+                    saved += runner.cmd(["reg", "export", k, str(out), "/y"], timeout=15).ok
+                self.log(self.log_opt, f"  💾 Đã export {saved}/{len(keys)} khoá registry: "
+                                       f"{snap_dir}\\KhanhTool_Snap_{ts}_*.reg")
             except Exception as e:
                 self.log(self.log_opt, f"  ⚠ Không tạo được snapshot: {e}")
 

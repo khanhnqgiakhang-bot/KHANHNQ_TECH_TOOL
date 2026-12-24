@@ -16,6 +16,10 @@ def run_ps(script, timeout=180):
 from khanh_tool.core.models import OptAction, CmdAction, PsAction
 from pathlib import Path
 
+# Ma co dinh cho goi Ultimate do tool tao. Khong chi dinh thi Windows dat ma
+# ngau nhien: buoc ap dung khong tim ra goi, chay lai thi sinh goi trung.
+ULTIMATE_GUID = "6b68616e-6874-4f6f-8c00-756c74696d61"
+
 
 def optimize_catalog() -> list[OptAction]:
     """
@@ -153,32 +157,40 @@ Start-Service FontCache -EA SilentlyContinue
 
         # ─── ⚡ HIỆU NĂNG ─────────────────────────────────────
 
-        CmdAction("ultimate_perf",
-                  "🚀 Tạo Ultimate Performance plan",
-                  "Thêm gói power plan hiệu năng cao nhất.",
-                  "powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61",
-                  requires_admin=False, timeout=30,
-                  category="⚡ Hiệu năng", risk="safe", estimated_time="< 10 giây",
-                  feasibility_check=_no_check,
-                  undo_script=r"""
-$guid = (powercfg /L | Select-String "e9a42b02").ToString().Trim().Split()[3]
-if($guid){ powercfg /delete $guid; "Ultimate Performance plan da xoa" }
-powercfg /S 381b4222-f694-41f0-9685-ff5bb260df2e
-"Chuyen ve Balanced plan"
+        PsAction("ultimate_perf",
+                 "🚀 Tạo Ultimate Performance plan",
+                 "Thêm gói power plan hiệu năng cao nhất.",
+                 script=rf"""
+if ((powercfg /L) -match '{ULTIMATE_GUID}') {{ "Da co goi Ultimate Performance"; exit 0 }}
+powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 {ULTIMATE_GUID}
+exit $LASTEXITCODE
+""",
+                 cmd_fallback=f"powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 {ULTIMATE_GUID}",
+                 requires_admin=False, timeout=30,
+                 category="⚡ Hiệu năng", risk="safe", estimated_time="< 10 giây",
+                 feasibility_check=_no_check,
+                 undo_script=rf"""
+if ((powercfg /getactivescheme) -match '{ULTIMATE_GUID}') {{ powercfg /S 381b4222-f694-41f0-9685-ff5bb260df2e }}
+if ((powercfg /L) -match '{ULTIMATE_GUID}') {{ powercfg /delete {ULTIMATE_GUID}; exit $LASTEXITCODE }}
+"Khong co goi Ultimate Performance do tool tao"
 """),
 
-        CmdAction("set_high_perf",
-                  "⚡ Áp dụng Ultimate/High Performance plan",
-                  "Chuyển sang Ultimate Performance hoặc High.",
-                  (r'powershell -NoProfile -Command "'
-                   r'$p=(powercfg /L);'
-                   r'if($p -match \"e9a42b02\"){powercfg /S e9a42b02-d5df-448d-aa00-03f14749eb61}'
-                   r'elseif($p -match \"8c5e7fda\"){powercfg /S 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c}'
-                   r'else{Write-Host \"Khong tim thay plan\"}"'),
-                  requires_admin=False, timeout=30,
-                  category="⚡ Hiệu năng", risk="safe", estimated_time="< 10 giây",
-                  feasibility_check=_no_check,
-                  undo_cmd="powercfg /S 381b4222-f694-41f0-9685-ff5bb260df2e"),
+        PsAction("set_high_perf",
+                 "⚡ Áp dụng Ultimate/High Performance plan",
+                 "Chuyển sang Ultimate Performance hoặc High.",
+                 script=rf"""
+$plans = (powercfg /L) -join "`n"
+foreach ($g in '{ULTIMATE_GUID}', 'e9a42b02-d5df-448d-aa00-03f14749eb61', '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c') {{
+    if ($plans -match $g) {{ powercfg /S $g; if ($LASTEXITCODE -eq 0) {{ powercfg /getactivescheme; exit 0 }} }}
+}}
+"Khong tim thay goi Ultimate/High Performance"
+exit 1
+""",
+                 cmd_fallback="powercfg /S 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
+                 requires_admin=False, timeout=30,
+                 category="⚡ Hiệu năng", risk="safe", estimated_time="< 10 giây",
+                 feasibility_check=_no_check,
+                 undo_cmd="powercfg /S 381b4222-f694-41f0-9685-ff5bb260df2e"),
 
         CmdAction("disable_hibernate",
                   "💤 Tắt Hibernate",
@@ -443,7 +455,7 @@ Start-Service Spooler -EA SilentlyContinue
 
         PsAction("debloat_light",
                  "🗑 Debloat nhẹ — gỡ app rác",
-                 "Gỡ 3D Builder, Skype, News, MixedReality, Zune...",
+                 "Gỡ 3D Builder, Skype, News, MixedReality, Zune... Cần lại thì cài từ Microsoft Store.",
                  script=r"""
 $pkgs = @('*3dbuilder*','*skypeapp*','*bingnews*','*officehub*',
           '*gethelp*','*getstarted*','*MixedReality*',
@@ -459,13 +471,7 @@ foreach($p in $pkgs){
                  cmd_fallback="echo Debloat yeu cau PowerShell",
                  requires_admin=True, timeout=180,
                  category="🗑 Debloat", risk="warn", estimated_time="1-3 phút",
-                 feasibility_check=_need_ps,
-                 undo_script=r"""
-Write-Output "Cai lai tu Microsoft Store hoac winget:"
-Write-Output "  winget install 9WZDNCRFJ3TJ  # Skype"
-Write-Output "  winget install 9NBLGGH4R315  # News"
-Write-Output "Khong the tu dong cai lai tat ca."
-"""),
+                 feasibility_check=_need_ps),
 
         PsAction("debloat_onedrive",
                  "☁ Gỡ OneDrive",

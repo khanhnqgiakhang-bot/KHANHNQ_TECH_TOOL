@@ -649,7 +649,7 @@ class OptimizeUndoTests(unittest.TestCase):
         acts = {a.key for a in optimize_catalog() if a.can_revert}
         keys = {k for k in optimize_undo.TARGETS if not k.startswith("t_")}
         # Go app khong co "gia tri cu" de luu
-        self.assertEqual(acts - keys, {"debloat_light", "debloat_onedrive"})
+        self.assertEqual(acts - keys, {"debloat_onedrive"})
         self.assertEqual(keys - acts, set())
 
     def test_restores_old_value_and_removes_added_value(self):
@@ -746,6 +746,14 @@ class OptimizeUndoTests(unittest.TestCase):
             st["active"] = new
             self.assertTrue(self._undo("t_plans"))
         self.assertEqual(st, {"schemes": [a, b], "active": b})
+
+    def test_ultimate_plan_uses_one_fixed_guid(self):
+        from khanh_tool.core.optimize_catalog import ULTIMATE_GUID
+        self.assertEqual(str(uuid.UUID(ULTIMATE_GUID)), ULTIMATE_GUID)
+        acts = {a.key: a for a in optimize_catalog()}
+        for key in ("ultimate_perf", "set_high_perf"):
+            self.assertIn(ULTIMATE_GUID, acts[key].script, key)
+            self.assertNotIn("{{", acts[key].script, key)
 
     def test_event_log_cleanup_is_limited_and_not_marked_safe(self):
         act = next(a for a in optimize_catalog() if a.key == "cleanup_event_logs")
