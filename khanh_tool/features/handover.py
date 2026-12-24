@@ -82,6 +82,8 @@ safe_copy2      = safe_copy2
 from khanh_tool.core.logger import log_event
 
 
+from khanh_tool.services.dashboard_service import PS_VRAM_FN
+
 
 class HandoverMixin:
     """Mixin — methods được inject vào TechTool."""
@@ -104,7 +106,7 @@ class HandoverMixin:
                  bg=C["accentbg"], fg=C["accent"],
                  font=self._flb).pack(anchor=tk.W, padx=px(6))
         tk.Label(banner,
-                 text="  Tự động tổng hợp thao tác phiên làm việc → xuất HTML/PDF chuyên nghiệp",
+                 text="  Nhận máy: 📸 Chụp trước khi sửa  →  sửa máy  →  🔍 Thu thập  →  📄 Tạo báo cáo (có so sánh trước/sau)",
                  bg=C["accentbg"], fg=C["text_dim"],
                  font=self._fd).pack(anchor=tk.W, padx=px(6))
 
@@ -220,6 +222,7 @@ class HandoverMixin:
         # ── Bottom buttons ───────────────────────────────────────
         self._btn(bot, "🗑 Xóa Log",
                   lambda: self._clear_log(self.log_handover))
+        self._btn(bot, "📸 Chụp trước khi sửa", self._health_take_before)
         self._btn(bot, "🔍 Thu thập dữ liệu máy",
                   self._ho_collect_hw, accent=False)
         self._btn(bot, "📄 Tạo Báo cáo HTML",
@@ -258,10 +261,11 @@ class HandoverMixin:
         if hasattr(self, "_ho_sum_lbl"):
             self._ho_sum_lbl.configure(text=text, fg=C["text"])
 
-    def _ho_collect_hw(self) -> None:
+    def _ho_collect_hw(self, then=None) -> None:
         """
         Thu thập thông tin phần cứng, S.M.A.R.T, danh sách phần mềm
         bằng PowerShell CIM — lưu vào _ho_hw_cache để dùng khi generate.
+        `then` chạy trên luồng chính sau khi thu thập thành công.
         """
         log_w = self.log_handover
         self._ho_status_var.set("⏳ Đang thu thập dữ liệu phần cứng…")
@@ -292,9 +296,10 @@ Get-CimInstance Win32_DiskDrive | ForEach-Object {
     "$($_.Model)  ${gb}GB  $($_.MediaType)"
 }
 """,
-                "gpu":   r"""
+                "gpu":   PS_VRAM_FN + r"""
 Get-CimInstance Win32_VideoController | ForEach-Object {
-    $ram = if($_.AdapterRAM){ "$([math]::Round($_.AdapterRAM/1MB,0)) MB" }else{"N/A"}
+    $v = Get-Vram $_
+    $ram = if($v){ "$([math]::Round($v/1MB,0)) MB" }else{"N/A"}
     "$($_.Name) | VRAM: $ram | Driver: $($_.DriverVersion)"
 }
 """,
@@ -349,12 +354,14 @@ try {
 """,
             }
 
-            from khanh_tool.services import disk_health
+            from khanh_tool.services import disk_health, health_score
+            # Không đặt UTF-8 thì chữ tiếng Việt do script in ra bị vỡ dấu
+            utf8 = "[Console]::OutputEncoding = [Text.Encoding]::UTF8\n"
             cache: dict[str, list] = {}
             with ThreadPoolExecutor(max_workers=5) as ex:
-                futs = {ex.submit(run_ps, ps, 25): key
+                futs = {ex.submit(run_ps, utf8 + ps, 25): key
                         for key, ps in ps_map.items()}
-                smart_fut = ex.submit(disk_health.collect)
+                health_fut = ex.submit(health_score.collect)
                 for fut, key in futs.items():
                     try:
                         _, out = fut.result()
@@ -364,10 +371,10 @@ try {
                     except Exception as e:
                         cache[key] = [f"(lỗi: {e})"]
                 try:
-                    cache["smart"] = smart_fut.result()
+                    cache["health"] = health_fut.result()
+                    cache["smart"] = cache["health"]["disks"]
                 except Exception as e:
-                    cache["smart"] = []
-                    self.log(log_w, f"  ⚠ Không đọc được S.M.A.R.T: {e}")
+                    self.log(log_w, f"  ⚠ Không chấm được sức khoẻ máy: {e}")
 
             self._ho_hw_cache = cache
 
@@ -384,9 +391,9 @@ try {
                 for line in cache.get(key, [])[:3]:
                     self.log(log_w, f"    {line}")
 
-            self.log(log_w, "  S.M.A.R.T:")
-            for line in disk_health.report_lines(cache["smart"]):
-                self.log(log_w, f"    {line}")
+            for line in (health_score.report_lines(cache["health"]) if "health" in cache
+                         else disk_health.report_lines([])):
+                self.log(log_w, f"  {line}")
 
             for l in cache.get("lic", []):
                 if l.startswith("LIC|"):
@@ -401,10 +408,16 @@ try {
             self.root.after(0, lambda: self._ho_status_var.set(
                 f"✅ Thu thập xong: {n_apps} app | Sẵn sàng tạo báo cáo"))
 
-        if hasattr(self, "tq"):
-            self.tq.submit("general", task)
-        else:
-            threading.Thread(target=task, daemon=True).start()
+        def done(res):
+            if not res.success:
+                self._ho_status_var.set(f"❌ Lỗi thu thập: {res.error}")
+            elif then:
+                then()
+
+        self.tq.submit("general", task, on_done=done, on_busy=self._ho_busy)
+
+    def _ho_busy(self) -> None:
+        self._ho_status_var.set("⏳ Đang có việc khác chạy — đợi xong rồi bấm lại.")
 
     def _ho_generate_report(self) -> None:
         """Tổng hợp dữ liệu → render HTML → lưu file → mở browser."""
@@ -413,12 +426,11 @@ try {
         out_dir  = Path(self._ho_out_var.get().strip())
         log_w    = self.log_handover
 
-        # Nếu chưa thu thập hw, thu thập trước
+        # Chưa có dữ liệu máy → thu thập xong mới quay lại tạo báo cáo
         if not self._ho_hw_cache:
-            self.log(log_w,
-                "⚠ Chưa thu thập dữ liệu — nhấn 🔍 Thu thập trước, "
-                "hoặc đợi hệ thống tự thu thập…")
-            self._ho_collect_hw()
+            self.log(log_w, "🔍 Chưa có dữ liệu máy — thu thập trước rồi tự tạo báo cáo…")
+            self._ho_collect_hw(then=self._ho_generate_report)
+            return
 
         self._ho_status_var.set("⏳ Đang tạo báo cáo HTML…")
 
@@ -429,12 +441,6 @@ try {
                 self.root.after(0, lambda: messagebox.showerror(
                     "Lỗi thư mục", str(e)))
                 return
-
-            # Nếu cache vẫn rỗng sau khi gọi collect, đợi một chút
-            waited = 0
-            while not self._ho_hw_cache and waited < 30:
-                time.sleep(1)
-                waited += 1
 
             html = self._ho_build_html()
             ts   = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -458,10 +464,7 @@ try {
                 self.root.after(0, lambda: self._ho_status_var.set(
                     f"❌ Lỗi: {e}"))
 
-        if hasattr(self, "tq"):
-            self.tq.submit("general", task)
-        else:
-            threading.Thread(target=task, daemon=True).start()
+        self.tq.submit("general", task, on_busy=self._ho_busy)
 
     def _ho_field(self, var) -> str:
         """Giá trị ô nhập, bỏ qua nếu vẫn là chữ gợi ý (placeholder)."""
@@ -644,6 +647,11 @@ try {
         ram_info = esc((cache.get("ram", ["N/A"])[:1] or ["N/A"])[0])
         temp_info = "<br>".join(esc(t) for t in cache.get("temp", ["N/A"])[:3]) or "N/A"
         n_apps   = sum(1 for l in cache.get("sw", []) if l.startswith("APP|"))
+
+        from khanh_tool.features.health_report import health_section
+        from khanh_tool.services import health_score
+        health_html = (health_section(cache["health"], health_score.load_before())
+                       if cache.get("health") else "")
 
         summary  = SESSION.summary
         ev_count = len(SESSION.get_events())
@@ -843,6 +851,8 @@ try {
     </div>
   </div>
 
+  {health_html}
+
   <!-- Hardware -->
   <div class="section">
     <div class="section-title">💻 Cấu hình phần cứng</div>
@@ -854,11 +864,11 @@ try {
         <tr><td><strong>CPU</strong></td><td>{cpu_info}</td></tr>
         <tr><td><strong>RAM</strong></td><td>{ram_info}</td></tr>
         <tr style="background:#f9fafb"><td><strong>GPU</strong></td>
-          <td>{'<br>'.join((cache.get('gpu',['N/A']))[:2])}</td></tr>
+          <td>{'<br>'.join(esc(x) for x in cache.get('gpu',['N/A'])[:2])}</td></tr>
         <tr><td><strong>Mainboard</strong></td>
-          <td>{(cache.get('mb',['N/A'])[:1] or ['N/A'])[0]}</td></tr>
+          <td>{esc((cache.get('mb',['N/A'])[:1] or ['N/A'])[0])}</td></tr>
         <tr style="background:#f9fafb"><td><strong>Mạng</strong></td>
-          <td>{'<br>'.join(cache.get('net',['N/A'])[:3])}</td></tr>
+          <td>{'<br>'.join(esc(x) for x in cache.get('net',['N/A'])[:3])}</td></tr>
         <tr><td><strong>Nhiệt độ</strong></td><td>{temp_info}</td></tr>
       </tbody>
     </table>

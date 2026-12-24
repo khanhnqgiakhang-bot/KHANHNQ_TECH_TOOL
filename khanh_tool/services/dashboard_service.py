@@ -114,7 +114,18 @@ def fixed_volumes() -> list[tuple[str, int, int]]:
 
 
 # ── Static: 1 lệnh PowerShell → JSON ─────────────────────────────
-_PS_STATIC = r"""
+# AdapterRAM la so 32-bit nen card tren 4 GB bi bao sai; driver ghi so dung vao registry.
+PS_VRAM_FN = r"""
+function Get-Vram($gpu) {
+    $k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0*'
+    $m = Get-ItemProperty $k -EA SilentlyContinue | Where-Object { $_.DriverDesc -eq $gpu.Name } |
+        ForEach-Object { $_.'HardwareInformation.qwMemorySize' } |
+        Where-Object { $_ -is [long] -or $_ -is [uint64] } | Sort-Object -Descending | Select-Object -First 1
+    if ($m) { [uint64]$m } else { [uint64]$gpu.AdapterRAM }
+}
+"""
+
+_PS_STATIC = PS_VRAM_FN + r"""
 $ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $cs  = Get-CimInstance Win32_ComputerSystem
@@ -126,7 +137,7 @@ $mem = @(Get-CimInstance Win32_PhysicalMemory)
 $arr = @(Get-CimInstance Win32_PhysicalMemoryArray)
 $cv  = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
 $gpu = @(Get-CimInstance Win32_VideoController | ForEach-Object {
-    [pscustomobject]@{ name = $_.Name; vram = [uint64]$_.AdapterRAM; driver = $_.DriverVersion }
+    [pscustomobject]@{ name = $_.Name; vram = Get-Vram $_; driver = $_.DriverVersion }
 })
 $net = @(Get-NetIPConfiguration | Where-Object { $_.NetAdapter.Status -eq 'Up' -and $_.IPv4Address } | ForEach-Object {
     [pscustomobject]@{

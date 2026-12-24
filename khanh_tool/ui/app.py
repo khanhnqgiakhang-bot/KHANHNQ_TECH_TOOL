@@ -37,6 +37,7 @@ from khanh_tool.features.sysinfo   import SysInfoMixin
 from khanh_tool.features.dashboard import DashboardMixin
 from khanh_tool.features.checklist import ChecklistMixin
 from khanh_tool.features.handover  import HandoverMixin
+from khanh_tool.features.health    import HealthMixin
 from khanh_tool.features.office    import OfficeMixin
 from khanh_tool.features.bsod      import BsodMixin
 from khanh_tool.features.printer   import PrinterMixin
@@ -54,7 +55,7 @@ from khanh_tool.ui.widgets_lib.factory import (
 
 class TechTool(
     DashboardMixin, BackupMixin, RestoreMixin, OptimizeMixin, RepairMixin,
-    InstallMixin, SysInfoMixin, ChecklistMixin, HandoverMixin,
+    InstallMixin, SysInfoMixin, ChecklistMixin, HandoverMixin, HealthMixin,
     OfficeMixin, BsodMixin, PrinterMixin, ConfigMixin,
     NetworkMixin, DriversMixin, WifiMixin, DocxConvertMixin,
 ):

@@ -79,6 +79,7 @@ _shorten_path   = shorten_path    # compat alias
 safe_copy2      = safe_copy2
 
 from khanh_tool.core.logger import log_event
+from khanh_tool.services.dashboard_service import PS_VRAM_FN
 
 
 
@@ -90,6 +91,7 @@ class SysInfoMixin:
         sec = self._section(f, "🖥 Thông tin hệ thống")
         nb_sys = ttk.Notebook(sec)
         nb_sys.pack(fill=tk.BOTH, expand=True, padx=px(8), pady=px(6))
+        self._sys_nb = nb_sys
 
         def _tab(label):
             fr = tk.Frame(nb_sys, bg=C["panel"])
@@ -100,12 +102,14 @@ class SysInfoMixin:
         self._sys_hw_text   = _tab("💻 Hardware")
         self._sys_off_text  = _tab("📦 Office")
         self._sys_temp_text = _tab("🌡 Nhiệt độ")
+        self._sys_sec_text  = _tab("🛡 Bảo mật")
         self._sys_env_text  = _tab("🔧 Env")
         self._sys_evt_text  = _tab("📋 Event Log")
 
         r = self._row(f, pady=px(8))
         self._btn(r, "🔍 Quét hệ thống",   self._scan_sysinfo, accent=True)
         self._btn(r, "🌡 Nhiệt độ",          self._scan_temp)
+        self._btn(r, "🛡 Bảo mật",            self._health_security)
         self._btn(r, "📋 Event Log",          self._scan_eventlog)
         self._btn(r, "🔧 Environment",        self._scan_env)
         self._btn(r, "💾 Lưu báo cáo",        self._save_sysinfo, side=tk.RIGHT)
@@ -113,6 +117,7 @@ class SysInfoMixin:
                   lambda: [self._clear_log(w) for w in [
                       self._sys_win_text, self._sys_hw_text,
                       self._sys_off_text, self._sys_temp_text,
+                      self._sys_sec_text,
                       self._sys_env_text, self._sys_evt_text]])
 
     def _scan_sysinfo(self):
@@ -125,7 +130,7 @@ class SysInfoMixin:
                 "os":     r"(Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,OSArchitecture,InstallDate | Format-List | Out-String).Trim()",
                 "cpu":    r"(Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed | Format-List | Out-String).Trim()",
                 "ram":    r"(Get-CimInstance Win32_PhysicalMemory | Select-Object BankLabel,Capacity,Speed,Manufacturer | Format-Table -AutoSize | Out-String).Trim()",
-                "gpu":    r"(Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM,DriverVersion | Format-List | Out-String).Trim()",
+                "gpu":    PS_VRAM_FN + r"(Get-CimInstance Win32_VideoController | Select-Object Name,@{N='VRAM_GB';E={[math]::Round((Get-Vram $_)/1GB,1)}},DriverVersion | Format-List | Out-String).Trim()",
                 "mb":     r"(Get-CimInstance Win32_BaseBoard | Select-Object Manufacturer,Product,SerialNumber | Format-List | Out-String).Trim()",
                 "disk":   r"(Get-CimInstance Win32_DiskDrive | Select-Object Model,Size,Status | Format-Table -AutoSize | Out-String).Trim()",
                 "net":    r"(Get-NetAdapter | Where-Object Status -eq 'Up' | Select-Object Name,Status,LinkSpeed,MacAddress | Format-Table -AutoSize | Out-String).Trim()",
@@ -268,6 +273,7 @@ Get-EventLog -LogName System -EntryType Error -Newest 50 -EA SilentlyContinue |
                     ("HARDWARE",     self._sys_hw_text),
                     ("OFFICE",       self._sys_off_text),
                     ("TEMPERATURE",  self._sys_temp_text),
+                    ("SECURITY",     self._sys_sec_text),
                     ("ENVIRONMENT",  self._sys_env_text),
                     ("EVENT LOG",    self._sys_evt_text),
                 ]:

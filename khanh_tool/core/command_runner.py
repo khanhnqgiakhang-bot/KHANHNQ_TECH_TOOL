@@ -8,6 +8,7 @@ CommandRunner - class duy nhat xu ly moi subprocess call.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -185,6 +186,18 @@ class CommandRunner:
         except Exception as e:
             log_event(f"ERROR ps: {e}", "ERROR")
             return CmdResult(1, "", str(e))
+
+    def ps_json(self, script: str, timeout: int | None = None) -> dict | None:
+        """Chay script tra ve 1 object JSON. None neu loi/het gio/khong phai JSON."""
+        text = self.ps(script, timeout).stdout
+        start = text.find("{")
+        if start < 0:
+            return None
+        try:
+            data = json.loads(text[start:])
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
 
     # ── PS hoac CMD fallback ──────────────────────────────────────
     def ps_or_cmd(

@@ -23,13 +23,13 @@ Bộ công cụ hỗ trợ kỹ thuật viên Windows: sao lưu/khôi phục d�
 | **Cấu hình** | Bảo mật & tường lửa, quyền riêng tư (Privacy), Windows Update, danh tính máy; khóa mật khẩu mở tool, đổi mật khẩu Local User; thiết lập nhanh sau cài Windows, hiệu năng, thời gian ngủ/tắt màn hình, giao diện |
 | **Tối ưu** | ~36 hành động chia nhóm: Dọn dẹp, Hiệu năng, Privacy, Dịch vụ, Debloat, Sửa hệ thống, Mạng — mỗi hành động đều có **undo** |
 | **Sửa Windows** | Quy trình **"Tam Giác Vàng"**: `DISM /RestoreHealth` → `SFC /scannow` → `DISM /StartComponentCleanup`; sửa chữa **offline** bằng `install.wim/esd` (dùng cho WinPE); fix Windows Update (SoftwareDistribution/catroot2); dọn rác nhanh & sâu; reset Winsock/IP; công cụ mạng (ping, tracert, đổi DNS, chọn adapter) |
-| **BSOD** | Phân tích dump & Event Log, kiểm tra phần cứng, driver integrity, bảo vệ & khôi phục, Safe Mode & Boot, phân tích bằng AI (Google Gemini) |
+| **BSOD** | Phân tích dump & Event Log, **lịch sử lỗi 7/30/90 ngày** (màn hình xanh, tắt đột ngột, WHEA, ổ đĩa, ứng dụng), kiểm tra phần cứng, driver integrity, bảo vệ & khôi phục, Safe Mode & Boot, phân tích bằng AI (Google Gemini) |
 | **Máy in** | Tiện ích Print Spooler, quản lý driver máy in, cài nhanh driver phổ biến, mở công cụ Windows |
 
 ### THÔNG TIN
 | Tab | Nội dung |
 |---|---|
-| **Hệ thống** | Thông tin phần cứng/HĐH, lưu key Windows/Office, xuất report, kiểm tra cập nhật từ GitHub Releases |
+| **Hệ thống** | Thông tin phần cứng/HĐH, lưu key Windows/Office, trạng thái **bảo mật** (TPM, Secure Boot, BitLocker, diệt virus, tường lửa — chỉ xem), xuất report, kiểm tra cập nhật từ GitHub Releases |
 
 ### CÀI ĐẶT
 | Tab | Nội dung |
@@ -41,7 +41,7 @@ Bộ công cụ hỗ trợ kỹ thuật viên Windows: sao lưu/khôi phục d�
 | Tab | Nội dung |
 |---|---|
 | **Checklist** | Checklist quy trình cài máy: trước / trong / sau khi cài Windows |
-| **Bàn giao** | Tạo phiếu bàn giao máy: thông tin khách hàng, kỹ thuật viên, tóm tắt phiên làm việc, nơi lưu báo cáo |
+| **Bàn giao** | Tạo phiếu bàn giao máy: thông tin khách hàng, kỹ thuật viên, tóm tắt phiên làm việc, nơi lưu báo cáo; **điểm sức khoẻ /100** kèm lý do trừ, so sánh **trước/sau** khi sửa (bấm *📸 Chụp trước khi sửa* lúc nhận máy) |
 
 ---
 

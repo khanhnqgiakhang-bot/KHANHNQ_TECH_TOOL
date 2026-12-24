@@ -167,9 +167,10 @@ class RepairMixin:
                 ]),
                 ("Phần cứng & khởi động", [
                     ("Báo cáo pin",
-                     "Tạo battery report (dung lượng thiết kế so với hiện tại, chu kỳ sạc).",
+                     "Xem nhanh độ chai pin, hoặc tạo battery report đầy đủ của Windows (HTML).",
                      [[entry("Lưu vào:", self.battery_out_var, browse=True, width=22)],
-                      [B("🔋 Tạo báo cáo pin", self._health_battery, N, accent=True)]], ""),
+                      [B("🔋 Độ chai pin", self._health_battery_wear, N, accent=True),
+                       B("📄 Tạo báo cáo pin", self._health_battery, N)]], ""),
                     ("Ứng dụng khởi động cùng Windows",
                      "Liệt kê và bật/tắt chương trình chạy lúc khởi động — máy khởi động chậm "
                      "thì xem ở đây trước.",

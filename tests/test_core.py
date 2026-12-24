@@ -15,7 +15,11 @@ from khanh_tool.core.models import CmdAction, OptAction, PsAction
 from khanh_tool.core.optimize_catalog import optimize_catalog
 from khanh_tool.features import printer
 from khanh_tool.features.docx import engine
-from khanh_tool.services import disk_health, printer_share, startup_service
+from khanh_tool.features.health_report import health_section
+from khanh_tool.services import (
+    battery_health, disk_health, event_history, health_score, printer_share,
+    security_status, startup_service,
+)
 
 
 class UpdaterTests(unittest.TestCase):
@@ -453,6 +457,152 @@ class DiskHealthTests(unittest.TestCase):
         for text in ("", "Access denied", "[broken"):
             self.assertEqual(disk_health.parse(text), [])
         self.assertNotIn("✅", "".join(disk_health.report_lines([])))
+
+
+class EventHistoryTests(unittest.TestCase):
+    def _levels(self, **data):
+        d = event_history.normalize(data, 30)
+        return d, {c["key"]: c for c in event_history.checks(d)}
+
+    def test_codes(self):
+        self.assertEqual(event_history.normalize_code("0x0000009f (0x03, 0x1)"), "0x0000009F")
+        self.assertEqual(event_history.normalize_code("159"), "0x0000009F")
+        self.assertEqual(event_history.normalize_code("0"), "")
+
+    def test_bluescreen_is_not_counted_twice(self):
+        d, c = self._levels(
+            bsod=[{"time": "2026-12-01 10:02", "code": "0x0000009f (0x3)"}],
+            power=[{"time": "2026-12-01 10:01", "code": "159"},     # cung lan voi 1001
+                   {"time": "2026-12-05 08:00", "code": "26"},      # 1001 khong ghi
+                   {"time": "2026-12-06 08:00", "code": "0"}])      # mat dien
+        self.assertEqual([b["code"] for b in d["bsod"]], ["0x0000001A", "0x0000009F"])
+        self.assertEqual(len(d["power"]), 1)
+        self.assertEqual(c["bsod"]["level"], "warn")
+
+    def test_usb_disk_errors_do_not_blame_internal_disk(self):
+        ev = [{"id": 51, "dev": "\\Device\\Harddisk1\\DR3", "count": 9, "last": "2026-12-01 10:00"},
+              {"id": 55, "dev": "D:", "count": 2, "last": "2026-12-01 10:00"}]
+        inside = {"disks": [0], "letters": ["C:"]}
+        _, c = self._levels(disk=[dict(e) for e in ev], internal=inside)
+        self.assertEqual(c["disk_events"]["level"], "ok")
+        self.assertIn("11", c["disk_events"]["note"])
+        # Khong biet o nao la o trong -> khong duoc bo qua loi
+        _, c = self._levels(disk=[dict(e) for e in ev], internal=None)
+        self.assertEqual(c["disk_events"]["level"], "bad")
+        _, c = self._levels(internal=inside, disk=[
+            {"id": 7, "dev": "\\Device\\Harddisk0\\DR0", "count": 1, "last": "2026-12-01 10:00"}])
+        self.assertEqual(c["disk_events"]["level"], "bad")
+
+    def test_unreadable_log_is_unknown(self):
+        self.assertEqual({c["level"] for c in event_history.checks(None)}, {"unknown"})
+        _, c = self._levels(errors={"disk": "denied"})
+        self.assertEqual(c["disk_events"]["level"], "unknown")
+        self.assertEqual(c["bsod"]["level"], "ok")
+
+    def test_reports_short_log(self):
+        d, _ = self._levels(oldest={"System": "2000-01-01 00:00"})
+        self.assertEqual(event_history.coverage_note(d), "")
+        now = event_history.datetime.now().strftime("%Y-%m-%d %H:%M")
+        d, _ = self._levels(oldest={"System": now})
+        self.assertIn("System", event_history.coverage_note(d))
+
+
+class BatteryTests(unittest.TestCase):
+    XML = """<BatteryReport xmlns="http://schemas.microsoft.com/battery/2012"><Batteries><Battery>
+      <Id>DELL X</Id><Manufacturer>SMP</Manufacturer><DesignCapacity>50000</DesignCapacity>
+      <FullChargeCapacity>{}</FullChargeCapacity><CycleCount>321</CycleCount></Battery></Batteries></BatteryReport>"""
+
+    def test_wear(self):
+        for full, level in ((49000, "ok"), (35000, "warn"), (20000, "bad"), (0, "unknown")):
+            c = battery_health.checks(battery_health.parse(self.XML.format(full)))[0]
+            self.assertEqual(c["level"], level)
+        c = battery_health.checks(battery_health.parse(self.XML.format(35000)))[0]
+        self.assertIn("chai 30%", c["value"])
+        self.assertIn("321 lần sạc", c["note"])
+
+    def test_no_battery_is_not_an_error(self):
+        self.assertEqual(battery_health.checks([])[0]["level"], "info")
+        self.assertEqual(battery_health.checks(None)[0]["level"], "unknown")
+
+
+class SecurityTests(unittest.TestCase):
+    def _c(self, **d):
+        return {c["key"]: c for c in security_status.checks(d)}
+
+    def test_antivirus(self):
+        self.assertEqual(self._c(antivirus=[{"name": "D", "state": 0x061100}])["antivirus"]["level"], "ok")
+        self.assertEqual(self._c(antivirus=[{"name": "D", "state": 0x061110}])["antivirus"]["level"], "warn")
+        self.assertEqual(self._c(antivirus=[{"name": "D", "state": 0x060100}])["antivirus"]["level"], "bad")
+
+    def test_bitlocker_warns_about_recovery_key(self):
+        vol = {"drive": "C:", "conversion": 1, "protection": 0, "locked": False, "recovery": 0}
+        c = self._c(bitlocker=[vol])["bitlocker"]
+        self.assertIn("chưa bật bảo vệ", c["value"])
+        self.assertIn("chưa có khoá khôi phục", c["note"])
+        self.assertEqual(self._c(bitlocker=[{**vol, "conversion": 0}])["bitlocker"]["note"], "")
+
+    def test_nothing_read_is_unknown(self):
+        self.assertEqual({c["level"] for c in security_status.checks(None)}, {"unknown"})
+
+
+class HealthScoreTests(unittest.TestCase):
+    def _checks(self, **levels):
+        keys = {k: "ok" for k in health_score.POINTS} | levels
+        return [{"key": k, "title": k, "level": v, "value": "v", "note": ""} for k, v in keys.items()]
+
+    def _snap(self, taken="2026-12-24 10:00", free=10, startup=9, **levels):
+        ch = self._checks(**levels)
+        return {"taken": taken, "checks": ch, "score": health_score.score(ch), "disks": [],
+                "coverage": "", "metrics": {"free": free * 1024**3, "startup": startup, "devices": 0}}
+
+    def test_score(self):
+        self.assertEqual(health_score.score(self._checks())["value"], 100)
+        s = health_score.score(self._checks(battery="warn", bsod="bad"))
+        self.assertEqual(s["value"], 78)
+        self.assertEqual([m["points"] for m in s["minus"]], [15, 7])
+        self.assertEqual(health_score.score(self._checks(disk="bad"))["grade"], "Kém")
+
+    def test_unknown_is_skipped_not_good(self):
+        s = health_score.score(self._checks(disk="unknown"))
+        self.assertEqual(s["skipped"], ["disk"])
+        s = health_score.score(self._checks(**{k: "unknown" for k in health_score.POINTS}))
+        self.assertIsNone(s["value"])
+
+    def test_only_worst_disk_counts(self):
+        ch = self._checks(disk="warn") + self._checks(disk="warn")[:1]
+        self.assertEqual(health_score.score(ch)["value"], 85)
+
+    def test_compare(self):
+        before = self._snap(antivirus="bad", free=5, startup=12)
+        rows = {r["label"]: r["trend"] for r in health_score.compare(before, self._snap(free=40, startup=12))}
+        self.assertEqual(rows["Điểm sức khoẻ"], "better")
+        self.assertEqual(rows["Dung lượng trống ổ hệ thống"], "better")
+        self.assertEqual(rows["App khởi động cùng Windows"], "same")
+        self.assertEqual(rows["antivirus"], "better")
+        # Hai lan do khac so muc doc duoc: khong so diem
+        rows = [r["label"] for r in health_score.compare(self._snap(disk="unknown"), self._snap())]
+        self.assertNotIn("Điểm sức khoẻ", rows)
+
+    def test_before_snapshot_roundtrip_and_expiry(self):
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(health_score, "before_path", lambda: Path(d) / "x" / "b.json"):
+            self.assertIsNone(health_score.load_before())
+            snap = self._snap(taken=event_history.datetime.now().strftime("%Y-%m-%d %H:%M"))
+            health_score.save_before(snap)
+            self.assertEqual(health_score.load_before(), snap)
+            health_score.save_before(self._snap(taken="2020-01-01 10:00"))
+            self.assertIsNone(health_score.load_before())
+            health_score.before_path().write_text("[1]", encoding="utf-8")
+            self.assertIsNone(health_score.load_before())
+
+    def test_report_html_is_escaped(self):
+        snap = self._snap()
+        snap["checks"][0].update(value="<script>", note="Kiểm tra RAM: [🔋 mdsched]")
+        out = health_section(snap, self._snap(taken="2026-12-24 09:00", firewall="warn"))
+        self.assertNotIn("<script>", out)
+        self.assertNotIn("mdsched", out)
+        self.assertIn("So sánh trước và sau", out)
+        self.assertNotIn("So sánh trước và sau", health_section(snap, None))
 
 
 if __name__ == "__main__":
