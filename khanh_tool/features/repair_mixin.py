@@ -1492,56 +1492,31 @@ ForEach-Object {
         def task():
             self.log(self.log_sys, "🚀 Startup items (registry) — dùng [Bật/Tắt Startup] để quản lý:")
             self.log(self.log_sys, "─" * 56)
-            ps_script = r"""
-@('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run',
-  'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run') | ForEach-Object {
-    if(Test-Path $_){"[$_]"; (Get-ItemProperty $_).PSObject.Properties |
-        Where-Object {$_.Name -notlike 'PS*'} |
-        ForEach-Object {"  $($_.Name) = $($_.Value)"}}
-}
-"""
-            cmd_fb = (r'reg query "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" & '
-                      r'reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run"')
-            code, out = run_ps_or_cmd(ps_script, cmd_fb, timeout=60)
-            for line in out.splitlines():
-                if line.strip(): self.log(self.log_sys, line)
+            from khanh_tool.services import startup_service
+            try:
+                items = startup_service.list_entries()
+            except OSError as e:
+                self.log(self.log_sys, f"❌ Không đọc được danh sách khởi động: {e}")
+                return
+            for it in items:
+                icon = "✅" if it.enabled else "❌"
+                self.log(self.log_sys, f"  {icon} [{it.hive}] {it.name} = {it.command}")
+            if not items:
+                self.log(self.log_sys, "  (Không có mục nào trong khoá Run)")
         threading.Thread(target=task, daemon=True).start()
 
     def _startup_manager(self):
         """
-        Mở dialog quản lý Startup Apps — liệt kê từ registry HKCU Run
-        và cho phép bật (restore) / tắt (move to RunOnce backup key) từng mục.
+        Mở dialog quản lý Startup Apps — bật/tắt các mục trong khoá Run
+        qua StartupApproved (giống Task Manager), không xoá lệnh gốc.
         """
-        ps_list = r"""
-$items = @()
-@('HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run',
-  'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run') | ForEach-Object {
-    $hive = $_
-    if (Test-Path $hive) {
-        (Get-ItemProperty $hive).PSObject.Properties |
-        Where-Object {$_.Name -notlike 'PS*'} |
-        ForEach-Object { "ITEM|$hive|$($_.Name)|$($_.Value)" }
-    }
-}
-# Disabled items (stored in ..\RunDisabled backup key)
-@('HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunDisabled',
-  'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunDisabled') | ForEach-Object {
-    $hive = $_
-    if (Test-Path $hive) {
-        (Get-ItemProperty $hive).PSObject.Properties |
-        Where-Object {$_.Name -notlike 'PS*'} |
-        ForEach-Object { "DISABLED|$hive|$($_.Name)|$($_.Value)" }
-    }
-}
-"""
-        rc, out = run_ps(ps_list, timeout=15)
-        items = []
-        for line in (out or "").splitlines():
-            parts = line.split("|", 3)
-            if len(parts) == 4:
-                status, hive, name, val = parts
-                items.append({"status": status.strip(), "hive": hive.strip(),
-                               "name": name.strip(), "value": val.strip()})
+        from khanh_tool.services import startup_service
+        try:
+            items = startup_service.list_entries()
+        except OSError as e:
+            messagebox.showerror("Startup Manager",
+                                 f"Không đọc được danh sách khởi động:\n{e}")
+            return
 
         if not items:
             messagebox.showinfo("Startup Manager",
@@ -1560,7 +1535,7 @@ $items = @()
         tk.Label(win, text="🚀 Quản lý ứng dụng khởi động cùng Windows",
                  bg=C["bg"], fg=C["accent"], font=self._flb).pack(pady=(10, 4))
         tk.Label(win,
-                 text="  ✅ Enabled = khởi động cùng Windows  |  ❌ Disabled = đã tắt (lưu backup, có thể bật lại)",
+                 text="  ✅ Enabled = khởi động cùng Windows  |  ❌ Disabled = đã tắt (giống Task Manager, bật lại được)",
                  bg=C["bg"], fg=C["text_dim"], font=self._fd).pack()
 
         frame = tk.Frame(win, bg=C["bg"])
@@ -1581,11 +1556,12 @@ $items = @()
         tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         sb.pack(side=tk.RIGHT, fill=tk.Y)
 
+        def _row(it):
+            return {"values": ("✅" if it.enabled else "❌", it.name, it.hive, it.command),
+                    "tags": ("ITEM" if it.enabled else "DISABLED",)}
+
         for it in items:
-            hive_short = "HKCU" if "HKCU" in it["hive"] else "HKLM"
-            icon = "✅" if it["status"] == "ITEM" else "❌"
-            tree.insert("", tk.END, values=(icon, it["name"], hive_short, it["value"]),
-                        tags=(it["status"],))
+            tree.insert("", tk.END, **_row(it))
 
         tree.tag_configure("ITEM",     foreground="#86efac")  # green
         tree.tag_configure("DISABLED", foreground="#f87171")  # red
@@ -1598,68 +1574,24 @@ $items = @()
                                        parent=win); return
             idx = tree.index(sel[0])
             it  = items[idx]
-            is_enabled = it["status"] == "ITEM"
-
-            hive_run     = it["hive"]
-            hive_dis     = it["hive"].replace("\\Run",     "\\RunDisabled") \
-                                     .replace("\\RunDisabled", "\\RunDisabled")
-            # Ensure base is always the Run key
-            if "RunDisabled" in hive_run:
-                hive_run = hive_run.replace("\\RunDisabled", "\\Run")
-                hive_dis = it["hive"]
-
-            # [SEC] Escape PS injection: dùng -replace để tránh ký tự ' " \ trong
-            # tên/giá trị startup entries gây gãy cú pháp PowerShell script.
-            # Encode name và value thành Base64 → truyền an toàn tuyệt đối.
-            import base64 as _b64
-            def _ps_b64(s: str) -> str:
-                """Encode string → Base64 UTF-16LE để dùng trong [System.Text.Encoding]"""
-                return _b64.b64encode(s.encode("utf-16-le")).decode("ascii")
-
-            name_b64  = _ps_b64(it["name"])
-            val_b64   = _ps_b64(it["value"])
-            # Decode trong PS: [System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String(...))
-            decode_ps = "[System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('{0}'))"
-            name_expr = decode_ps.format(name_b64)
-            val_expr  = decode_ps.format(val_b64)
-
-            if is_enabled:
-                ps = f"""
-$n = {name_expr}
-$v = {val_expr}
-New-Item -Path '{hive_dis}' -Force | Out-Null
-Set-ItemProperty -Path '{hive_dis}' -Name $n -Value $v
-Remove-ItemProperty -Path '{hive_run}' -Name $n -ErrorAction SilentlyContinue
-Write-Host 'DISABLED'
-"""
-                action = "Tắt"
-            else:
-                ps = f"""
-$n = {name_expr}
-$v = {val_expr}
-Set-ItemProperty -Path '{hive_run}' -Name $n -Value $v
-Remove-ItemProperty -Path '{hive_dis}' -Name $n -ErrorAction SilentlyContinue
-Write-Host 'ENABLED'
-"""
-                action = "Bật"
-
-            rc, out = run_ps(ps, timeout=10)
-            if rc == 0:
-                it["status"] = "DISABLED" if is_enabled else "ITEM"
-                icon = "✅" if not is_enabled else "❌"
-                hive_short = "HKCU" if "HKCU" in it["hive"] else "HKLM"
-                tree.item(sel[0], values=(icon, it["name"], hive_short, it["value"]),
-                          tags=(it["status"],))
-                self.log(self.log_sys, f"🚀 Startup '{it['name']}': {action}  (rc={rc})")
-                log_event(f"Startup toggle: '{it['name']}' → {action}", "INFO")
-            else:
-                messagebox.showerror("Lỗi", f"Không thể {action}:\n{out}", parent=win)
+            action = "Tắt" if it.enabled else "Bật"
+            try:
+                startup_service.set_enabled(it, not it.enabled)
+            except PermissionError:
+                messagebox.showerror("Lỗi", f"Không thể {action}: cần quyền Admin.", parent=win)
+                return
+            except OSError as e:
+                messagebox.showerror("Lỗi", f"Không thể {action}:\n{e}", parent=win)
+                return
+            tree.item(sel[0], **_row(it))
+            self.log(self.log_sys, f"🚀 Startup '{it.name}': {action}")
+            log_event(f"Startup toggle: '{it.name}' → {action}", "INFO")
 
         def _open_folder():
             sel = tree.selection()
             if not sel: return
             idx = tree.index(sel[0])
-            path_str = items[idx]["value"].split('"')[1] if '"' in items[idx]["value"]                        else items[idx]["value"].split()[0]
+            path_str = items[idx].command.split('"')[1] if '"' in items[idx].command                        else items[idx].command.split()[0]
             try:
                 import subprocess as _sp
                 _sp.Popen(f'explorer /select,"{path_str}"')

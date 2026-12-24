@@ -1247,45 +1247,18 @@ Get-WinEvent -FilterHashtable @{
             log_event("mdsched.exe launched for RAM check")
 
     def _bsod_smart_detail(self):
-        """S.M.A.R.T chi tiết hơn — dùng CIM + wmic để lấy status và reallocated sectors."""
+        """S.M.A.R.T chi tiết: hao mòn, giờ chạy, nhiệt độ, lỗi không sửa được."""
         log_w = self.log_bsod
         def task():
+            from khanh_tool.services import disk_health
             self.log(log_w, "═" * 52)
             self.log(log_w, "💿 S.M.A.R.T — Kiểm tra sức khỏe ổ cứng …")
-            ps = r"""
-Get-CimInstance -ClassName Win32_DiskDrive |
-  Select-Object Index, Model, Size, MediaType, Status,
-    @{N='SizeGB';E={[math]::Round($_.Size/1GB,1)}} |
-  ForEach-Object {
-    $warn = if($_.Status -ne 'OK'){'⚠ CẢNH BÁO!'}else{'✅ OK'}
-    "DISK|{0}|{1}|{2}GB|{3}|{4}" -f $_.Index,$_.Model,$_.SizeGB,$_.Status,$warn
-  }
-"""
-            rc, out = run_ps(ps, timeout=30)
-            if rc == 127:
-                _, out = run_cmd("wmic diskdrive get Status,Model,Size /format:csv", timeout=20)
-            lines = [l for l in (out or "").splitlines() if l.startswith("DISK|")]
-            if lines:
-                for raw in lines:
-                    parts = raw.split("|")
-                    if len(parts) >= 6:
-                        idx, model, size, status, warn = parts[1], parts[2], parts[3], parts[4], parts[5]
-                        self.log(log_w, f"  {warn}  Disk {idx}: {model}  {size}GB  [{status}]")
-                        if status != "OK":
-                            self.log(log_w, "    ❌ CẢNH BÁO: Ổ cứng có vấn đề — BACKUP DỮ LIỆU NGAY!")
-                            log_event(f"SMART WARNING: Disk {idx} {model} status={status}", "WARNING")
-            else:
-                # Fallback plain output
-                for line in (out or "").splitlines():
-                    if line.strip(): self.log(log_w, f"  {line}")
-            # Also check WMIC reliability
-            self.log(log_w, "")
-            self.log(log_w, "  📊 Kiểm tra thêm bằng wmic …")
-            _, wout = run_cmd("wmic diskdrive get status", timeout=15)
-            for line in (wout or "").splitlines():
-                if line.strip():
-                    icon = "✅" if "OK" in line else "⚠" if "Status" in line else "❌"
-                    self.log(log_w, f"  {icon} {line.strip()}")
+            disks = disk_health.collect()
+            for line in disk_health.report_lines(disks):
+                self.log(log_w, f"  {line}")
+            for d in disks:
+                if d["level"] in ("warn", "bad"):
+                    log_event(f"SMART WARNING: Disk {d.get('id')} {d['model']}: {d['verdict']}", "WARNING")
             self.log(log_w, "═" * 52)
         if hasattr(self, "tq"):
             self.tq.submit("general", task)
@@ -2547,52 +2520,6 @@ Get-WinEvent -FilterHashtable @{
             self.log(self.log_bsod, f"🔋 mdsched.exe khởi động (rc={rc})")
             self.log(self.log_bsod, "  💡 Chọn 'Restart now' để test ngay, hoặc 'Next restart'.")
             log_event("mdsched.exe launched for RAM check")
-
-    def _bsod_smart_detail(self):
-        """S.M.A.R.T chi tiết hơn — dùng CIM + wmic để lấy status và reallocated sectors."""
-        log_w = self.log_bsod
-        def task():
-            self.log(log_w, "═" * 52)
-            self.log(log_w, "💿 S.M.A.R.T — Kiểm tra sức khỏe ổ cứng …")
-            ps = r"""
-Get-CimInstance -ClassName Win32_DiskDrive |
-  Select-Object Index, Model, Size, MediaType, Status,
-    @{N='SizeGB';E={[math]::Round($_.Size/1GB,1)}} |
-  ForEach-Object {
-    $warn = if($_.Status -ne 'OK'){'⚠ CẢNH BÁO!'}else{'✅ OK'}
-    "DISK|{0}|{1}|{2}GB|{3}|{4}" -f $_.Index,$_.Model,$_.SizeGB,$_.Status,$warn
-  }
-"""
-            rc, out = run_ps(ps, timeout=30)
-            if rc == 127:
-                _, out = run_cmd("wmic diskdrive get Status,Model,Size /format:csv", timeout=20)
-            lines = [l for l in (out or "").splitlines() if l.startswith("DISK|")]
-            if lines:
-                for raw in lines:
-                    parts = raw.split("|")
-                    if len(parts) >= 6:
-                        idx, model, size, status, warn = parts[1], parts[2], parts[3], parts[4], parts[5]
-                        self.log(log_w, f"  {warn}  Disk {idx}: {model}  {size}GB  [{status}]")
-                        if status != "OK":
-                            self.log(log_w, "    ❌ CẢNH BÁO: Ổ cứng có vấn đề — BACKUP DỮ LIỆU NGAY!")
-                            log_event(f"SMART WARNING: Disk {idx} {model} status={status}", "WARNING")
-            else:
-                # Fallback plain output
-                for line in (out or "").splitlines():
-                    if line.strip(): self.log(log_w, f"  {line}")
-            # Also check WMIC reliability
-            self.log(log_w, "")
-            self.log(log_w, "  📊 Kiểm tra thêm bằng wmic …")
-            _, wout = run_cmd("wmic diskdrive get status", timeout=15)
-            for line in (wout or "").splitlines():
-                if line.strip():
-                    icon = "✅" if "OK" in line else "⚠" if "Status" in line else "❌"
-                    self.log(log_w, f"  {icon} {line.strip()}")
-            self.log(log_w, "═" * 52)
-        if hasattr(self, "tq"):
-            self.tq.submit("general", task)
-        else:
-            threading.Thread(target=task, daemon=True).start()
 
     def _bsod_temperature(self):
         """Kiểm tra nhiệt độ CPU qua WMI MSAcpi_ThermalZoneTemperature."""

@@ -289,8 +289,7 @@ $sticks = Get-CimInstance Win32_PhysicalMemory | ForEach-Object {
                 "disk":  r"""
 Get-CimInstance Win32_DiskDrive | ForEach-Object {
     $gb = [math]::Round($_.Size/1GB,1)
-    $st = if($_.Status -eq 'OK'){'✅ OK'}else{'⚠ ' + $_.Status}
-    "$st  $($_.Model)  ${gb}GB  $($_.MediaType)"
+    "$($_.Model)  ${gb}GB  $($_.MediaType)"
 }
 """,
                 "gpu":   r"""
@@ -302,12 +301,6 @@ Get-CimInstance Win32_VideoController | ForEach-Object {
                 "mb":    r"""
 $b = Get-CimInstance Win32_BaseBoard
 "$($b.Manufacturer) $($b.Product) | S/N: $($b.SerialNumber)"
-""",
-                "smart": r"""
-Get-CimInstance Win32_DiskDrive | ForEach-Object {
-    $st = if($_.Status -eq 'OK'){'✅ Tốt'}else{'⚠ Cần kiểm tra'}
-    "SMART|$($_.Model)|$st|$([math]::Round($_.Size/1GB,1))GB"
-}
 """,
                 "sw":    r"""
 Get-ItemProperty `
@@ -356,10 +349,12 @@ try {
 """,
             }
 
-            cache: dict[str, list[str]] = {}
+            from khanh_tool.services import disk_health
+            cache: dict[str, list] = {}
             with ThreadPoolExecutor(max_workers=5) as ex:
                 futs = {ex.submit(run_ps, ps, 25): key
                         for key, ps in ps_map.items()}
+                smart_fut = ex.submit(disk_health.collect)
                 for fut, key in futs.items():
                     try:
                         _, out = fut.result()
@@ -368,6 +363,11 @@ try {
                         cache[key] = lines
                     except Exception as e:
                         cache[key] = [f"(lỗi: {e})"]
+                try:
+                    cache["smart"] = smart_fut.result()
+                except Exception as e:
+                    cache["smart"] = []
+                    self.log(log_w, f"  ⚠ Không đọc được S.M.A.R.T: {e}")
 
             self._ho_hw_cache = cache
 
@@ -383,6 +383,10 @@ try {
                 self.log(log_w, f"  {label}:")
                 for line in cache.get(key, [])[:3]:
                     self.log(log_w, f"    {line}")
+
+            self.log(log_w, "  S.M.A.R.T:")
+            for line in disk_health.report_lines(cache["smart"]):
+                self.log(log_w, f"    {line}")
 
             for l in cache.get("lic", []):
                 if l.startswith("LIC|"):
@@ -513,21 +517,21 @@ try {
 
         # ── SMART rows ────────────────────────────────────────
         def smart_rows() -> str:
-            lines = [l for l in cache.get("smart", []) if l.startswith("SMART|")]
-            if not lines:
+            disks = cache.get("smart", [])
+            if not disks:
                 return "<tr><td colspan='3' class='dim'>Không có dữ liệu S.M.A.R.T</td></tr>"
+            colors = {"ok": "#166534", "warn": "#92400e", "bad": "#991b1b"}
             rows = []
-            for raw in lines:
-                parts = raw.split("|")
-                if len(parts) < 4:
-                    continue
-                model, status, size = (esc(x) for x in parts[1:4])
-                color = "#166534" if "✅" in status else "#991b1b"
+            for d in disks:
+                color = colors.get(d["level"], "#6b7280")
+                detail = esc(" · ".join(d["details"]))
+                if detail:
+                    detail = f"<div style='font-size:11px;font-weight:400;color:#6b7280'>{detail}</div>"
                 rows.append(
                     f"<tr>"
-                    f"<td><strong>{model}</strong></td>"
-                    f"<td style='color:{color};font-weight:600'>{status}</td>"
-                    f"<td>{size}</td>"
+                    f"<td><strong>{esc(d['model'])}</strong></td>"
+                    f"<td style='color:{color};font-weight:600'>{d['icon']} {esc(d['verdict'])}{detail}</td>"
+                    f"<td>{esc(d['size_text'])}</td>"
                     f"</tr>"
                 )
             return "\n".join(rows)

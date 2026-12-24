@@ -4,6 +4,8 @@ import ssl
 import tempfile
 import unittest
 import urllib.error
+import uuid
+import winreg
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -13,7 +15,7 @@ from khanh_tool.core.models import CmdAction, OptAction, PsAction
 from khanh_tool.core.optimize_catalog import optimize_catalog
 from khanh_tool.features import printer
 from khanh_tool.features.docx import engine
-from khanh_tool.services import printer_share
+from khanh_tool.services import disk_health, printer_share, startup_service
 
 
 class UpdaterTests(unittest.TestCase):
@@ -355,7 +357,9 @@ class HandoverEscapeTests(unittest.TestCase):
                 setattr(t, f"_ho_{n}_var", tk.StringVar(value="GOIY"))
             t._ho_placeholders = {"GOIY"}
             t._ho_customer_var.set("<script>x</script>")
-            t._ho_hw_cache = {"cpu": ["<i>"], "sw": ["APP|<b>|1|A&B"]}
+            t._ho_hw_cache = {"cpu": ["<i>"], "sw": ["APP|<b>|1|A&B"],
+                              "smart": [disk_health.evaluate(
+                                  {"model": "<u>o", "size": 1, "health": "Healthy"})]}
             SESSION.clear()
             session_record("system", "<img>", "success", "d")
             html = t._ho_build_html()
@@ -364,9 +368,91 @@ class HandoverEscapeTests(unittest.TestCase):
             self.assertNotIn("GOIY", html)
             self.assertNotIn("<img>", html)
             self.assertIn("A&amp;B", html)
+            self.assertIn("&lt;u&gt;o", html)
+            self.assertIn("Chưa đọc được S.M.A.R.T", html)
         finally:
             SESSION.clear()
             root.destroy()
+
+
+class StartupServiceTests(unittest.TestCase):
+    """Chay tren khoa tam rieng trong HKCU, khong dung khoa Run that."""
+
+    def setUp(self):
+        self.base = "SOFTWARE\\KhanhToolTest_" + uuid.uuid4().hex
+        for p in (
+            mock.patch.object(startup_service, "_HIVES", {"HKCU": winreg.HKEY_CURRENT_USER}),
+            mock.patch.object(startup_service, "RUN_KEY", self.base + "\\Run"),
+            mock.patch.object(startup_service, "LEGACY_KEY", self.base + "\\RunDisabled"),
+            mock.patch.object(startup_service, "APPROVED_KEY", self.base + "\\Approved"),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(self._wipe)
+
+    def _wipe(self):
+        for sub in ("\\Run", "\\RunDisabled", "\\Approved", ""):
+            try:
+                winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER, self.base + sub,
+                                   winreg.KEY_WOW64_64KEY)
+            except FileNotFoundError:
+                pass
+
+    def _put(self, key, name, value, kind=winreg.REG_SZ):
+        startup_service._set_value("HKCU", key, name, value, kind)
+
+    def _state(self):
+        return {e.name: e.enabled for e in startup_service.list_entries()}
+
+    def test_disable_several_then_enable_all(self):
+        for n in "ABC":
+            self._put(startup_service.RUN_KEY, n, f"%X%\\{n}.exe", winreg.REG_EXPAND_SZ)
+        before = startup_service._values("HKCU", startup_service.RUN_KEY)
+        for e in startup_service.list_entries():
+            startup_service.set_enabled(e, False)
+        self.assertEqual(self._state(), {"A": False, "B": False, "C": False})
+        for e in startup_service.list_entries():
+            startup_service.set_enabled(e, True)
+        self.assertEqual(self._state(), {"A": True, "B": True, "C": True})
+        self.assertEqual(startup_service._values("HKCU", startup_service.RUN_KEY), before)
+
+    def test_restores_items_disabled_by_old_version(self):
+        self._put(startup_service.LEGACY_KEY, "Old", "old.exe")
+        self._put(startup_service.LEGACY_KEY, "Other", "other.exe")
+        old = next(e for e in startup_service.list_entries() if e.name == "Old")
+        self.assertTrue(old.legacy)
+        startup_service.set_enabled(old, True)
+        self.assertEqual(self._state(), {"Old": True, "Other": False})
+        startup_service.set_enabled(old, False)
+        self.assertEqual(self._state(), {"Old": False, "Other": False})
+
+    def test_reads_task_manager_state(self):
+        self.assertTrue(startup_service.is_approved(None))
+        self.assertTrue(startup_service.is_approved(b"\x06" + b"\0" * 11))
+        self.assertFalse(startup_service.is_approved(b"\x03" + b"\0" * 11))
+
+
+class DiskHealthTests(unittest.TestCase):
+    def _level(self, **kw):
+        return disk_health.evaluate({"model": "X", "size": 240e9, "health": "Healthy", **kw})["level"]
+
+    def test_healthy_without_smart_is_not_ok(self):
+        self.assertEqual(self._level(), "unknown")
+        self.assertEqual(self._level(wear=0, temp=0), "unknown")
+
+    def test_levels(self):
+        self.assertEqual(self._level(wear=5, hours=1200, temp=35), "ok")
+        self.assertEqual(self._level(predict=False), "ok")
+        self.assertEqual(self._level(wear=85, hours=1), "warn")
+        self.assertEqual(self._level(hours=1, read_bad=3), "warn")
+        self.assertEqual(self._level(hours=1, health="Warning"), "warn")
+        self.assertEqual(self._level(hours=1, predict=True), "bad")
+        self.assertEqual(self._level(hours=1, health="Unhealthy"), "bad")
+
+    def test_failed_command_never_reports_ok(self):
+        for text in ("", "Access denied", "[broken"):
+            self.assertEqual(disk_health.parse(text), [])
+        self.assertNotIn("✅", "".join(disk_health.report_lines([])))
 
 
 if __name__ == "__main__":

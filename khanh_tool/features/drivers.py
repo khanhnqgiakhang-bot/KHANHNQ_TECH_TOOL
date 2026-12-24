@@ -87,16 +87,9 @@ class DriversMixin:
     def _health_smart(self):
         def task():
             self.log(self.log_net, "🩺 S.M.A.R.T …")
-            code, out = run_ps_or_cmd(
-                "Get-CimInstance -ClassName Win32_DiskDrive | Select-Object Model,Status,Size | Format-Table -AutoSize | Out-String",
-                "fsutil fsinfo drives",
-                timeout=60)
-            for line in out.splitlines():
-                if line.strip(): self.log(self.log_net, line)
-            if "Pred Fail" in out or "PredictFailure" in out:
-                self.log(self.log_net, "❌ CẢNH BÁO: Ổ đĩa sắp hỏng! Backup ngay!")
-            else:
-                self.log(self.log_net, "✅ S.M.A.R.T: OK")
+            from khanh_tool.services import disk_health
+            for line in disk_health.report_lines(disk_health.collect()):
+                self.log(self.log_net, line)
         if hasattr(self, "tq"):
             self.tq.submit("general", task)
         else:
