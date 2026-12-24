@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -178,6 +179,23 @@ def open_like_double_click(path: str | Path) -> None:
     path = Path(path).resolve()
     if not path.is_file():
         raise FileNotFoundError(f"Không tìm thấy file: {path}")
+    _explorer(str(path))
+
+
+def open_url(url: str) -> bool:
+    """Mo trang web bang trinh duyet mac dinh voi quyen thuong. False = khong mo duoc."""
+    if not re.match(r"https?://[^\s\"]+$", url or "", re.I):
+        log_event(f"open_url: bo qua dia chi khong hop le: {url!r}", "WARNING")
+        return False
+    try:
+        _explorer(url)
+        return True
+    except OSError as e:
+        log_event(f"open_url: {e}", "ERROR")
+        return False
+
+
+def _explorer(target: str) -> None:
     explorer = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "explorer.exe"
     # Luon dat trong ngoac kep: explorer coi dau phay la ngan cach tham so
-    subprocess.Popen(f'"{explorer}" "{path}"')
+    subprocess.Popen(f'"{explorer}" "{target}"')

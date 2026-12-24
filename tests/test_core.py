@@ -7,6 +7,7 @@ import urllib.error
 import uuid
 import winreg
 import zipfile
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -389,13 +390,18 @@ class StartupServiceTests(unittest.TestCase):
             mock.patch.object(startup_service, "RUN_KEY", self.base + "\\Run"),
             mock.patch.object(startup_service, "LEGACY_KEY", self.base + "\\RunDisabled"),
             mock.patch.object(startup_service, "APPROVED_KEY", self.base + "\\Approved"),
+            mock.patch.object(startup_service, "RUN32_KEY", self.base + "\\Run32"),
+            mock.patch.object(startup_service, "APPROVED32_KEY", self.base + "\\Approved32"),
+            mock.patch.object(startup_service, "APPROVED_FOLDER_KEY", self.base + "\\ApprovedF"),
+            mock.patch.object(startup_service, "_startup_folder", lambda _h: None),
         ):
             p.start()
             self.addCleanup(p.stop)
         self.addCleanup(self._wipe)
 
     def _wipe(self):
-        for sub in ("\\Run", "\\RunDisabled", "\\Approved", ""):
+        for sub in ("\\Run", "\\RunDisabled", "\\Approved",
+                    "\\Run32", "\\Approved32", "\\ApprovedF", ""):
             try:
                 winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER, self.base + sub,
                                    winreg.KEY_WOW64_64KEY)
@@ -429,6 +435,65 @@ class StartupServiceTests(unittest.TestCase):
         self.assertEqual(self._state(), {"Old": True, "Other": False})
         startup_service.set_enabled(old, False)
         self.assertEqual(self._state(), {"Old": False, "Other": False})
+
+    def test_32bit_and_folder_use_their_own_state_key(self):
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(startup_service, "_HIVES", {"HKLM": winreg.HKEY_CURRENT_USER}), \
+                mock.patch.object(startup_service, "_startup_folder", lambda _h: Path(d)):
+            for n in ("App.lnk", "desktop.ini"):
+                (Path(d) / n).write_text("x")
+            self.assertEqual([e.name for e in startup_service.list_entries()], ["App.lnk"])
+            for key in (startup_service.RUN_KEY, startup_service.RUN32_KEY):
+                startup_service._set_value("HKLM", key, "Same", "a.exe", winreg.REG_SZ)
+
+            def state():
+                return {e.kind: e.enabled for e in startup_service.list_entries()}
+            self.assertEqual(state(), {"run": True, "run32": True, "folder": True})
+            for e in startup_service.list_entries():
+                if e.kind != "run":
+                    startup_service.set_enabled(e, False)
+            self.assertEqual(state(), {"run": True, "run32": False, "folder": False})
+            self.assertTrue((Path(d) / "App.lnk").exists())
+
+    def test_exe_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            exe = Path(d) / "My App" / "run me.exe"
+            exe.parent.mkdir()
+            exe.write_text("x")
+            self.assertEqual(startup_service.exe_path(f'"{exe}" /min'), str(exe))
+            self.assertEqual(startup_service.exe_path(f"{exe} /min"), str(exe))
+        self.assertEqual(startup_service.exe_path(r"C:\Not Here\a.exe -x y"), r"C:\Not Here\a.exe")
+        self.assertTrue(startup_service.exe_path("rundll32.exe x.dll,Run").lower().endswith("system32\\rundll32.exe"))
+        self.assertEqual(startup_service.exe_path(""), "")
+
+    def test_publisher(self):
+        f = startup_service.publisher_of
+        self.assertEqual(f(r"C:\a.exe", {"status": "Valid", "signer": "Zalo"}), ("Zalo", True))
+        self.assertFalse(f(r"C:\a.exe", {"status": "NotSigned", "company": "Microsoft"})[1])
+        self.assertFalse(f(r"C:\a.exe", {"status": "HashMismatch"})[1])
+        self.assertFalse(f(r"C:\a.exe", {"status": "Missing"})[1])
+        self.assertIsNone(f(r"C:\a.exe", None)[1])
+        # Chu ky cua Windows khong bao dam cho file ma rundll32 chay ho
+        self.assertIsNone(f(r"C:\Windows\rundll32.exe", {"status": "Valid", "signer": "Microsoft"})[1])
+
+    def test_task_toggle_quotes_name_and_reports_failure(self):
+        item = startup_service.StartupEntry("", "\\Hang\\Cap nhat 'A", "", True, kind="task")
+        with mock.patch.object(startup_service.runner, "ps") as ps:
+            ps.return_value = mock.Mock(stdout="enabled=False", output="")
+            startup_service.set_enabled(item, False)
+            self.assertIn("Disable-ScheduledTask", ps.call_args[0][0])
+            self.assertIn("TaskPath = '\\Hang\\'; TaskName = 'Cap nhat ''A' }", ps.call_args[0][0])
+            self.assertFalse(item.enabled)
+            ps.return_value = mock.Mock(stdout="", output="Access is denied")
+            with self.assertRaises(OSError):
+                startup_service.set_enabled(item, True)
+            self.assertFalse(item.enabled)
+
+    def test_boot_check(self):
+        self.assertEqual(startup_service.boot_check(None)["level"], "unknown")
+        self.assertEqual(startup_service.boot_check({"found": False})["level"], "info")
+        c = startup_service.boot_check({"found": True, "time": "2026-12-24 08:05", "total": 108830, "main": 47030})
+        self.assertEqual(c["value"], "109 giây")
 
     def test_reads_task_manager_state(self):
         self.assertTrue(startup_service.is_approved(None))
@@ -541,6 +606,20 @@ class SecurityTests(unittest.TestCase):
         self.assertIn("chưa có khoá khôi phục", c["note"])
         self.assertEqual(self._c(bitlocker=[{**vol, "conversion": 0}])["bitlocker"]["note"], "")
 
+    def test_windows_update(self):
+        now = datetime(2026, 12, 24)
+        f = security_status._updates
+        self.assertEqual(f({"last": "2026-12-15"}, now)[:2],
+                         ("ok", "Cập nhật gần nhất 15/12/2026 (9 ngày trước)"))
+        self.assertEqual(f({"last": "2026-08-01"}, now)[0], "warn")
+        self.assertEqual(f({"last": ""}, now)[0], "unknown")
+        level, value, note = f({"last": "2026-12-15", "disabled": True,
+                                "failed": [{"title": "KB1", "code": "0x80070643"}]}, now)
+        self.assertEqual(level, "warn")
+        self.assertIn("1 bản cài lỗi", value)
+        self.assertIn("0x80070643", note)
+        self.assertIn("đang bị tắt", note)
+
     def test_nothing_read_is_unknown(self):
         self.assertEqual({c["level"] for c in security_status.checks(None)}, {"unknown"})
 
@@ -553,7 +632,7 @@ class HealthScoreTests(unittest.TestCase):
     def _snap(self, taken="2026-12-24 10:00", free=10, startup=9, **levels):
         ch = self._checks(**levels)
         return {"taken": taken, "checks": ch, "score": health_score.score(ch), "disks": [],
-                "coverage": "", "metrics": {"free": free * 1024**3, "startup": startup, "devices": 0}}
+                "coverage": "", "metrics": {"free": free * 1024**3, "startup_apps": startup, "devices": 0}}
 
     def test_score(self):
         self.assertEqual(health_score.score(self._checks())["value"], 100)
@@ -606,6 +685,15 @@ class HealthScoreTests(unittest.TestCase):
 
 
 class OpenFileTests(unittest.TestCase):
+    def test_open_url_only_accepts_web_links(self):
+        from khanh_tool.core import system
+        with mock.patch.object(system.subprocess, "Popen") as popen:
+            for bad in ("", "file:///C:/a.exe", r"C:\a.exe", 'https://a.vn/" /select,C:'):
+                self.assertFalse(system.open_url(bad), bad)
+            popen.assert_not_called()
+            self.assertTrue(system.open_url("https://a.vn/x?q=1,2&b=3"))
+            self.assertTrue(popen.call_args[0][0].endswith('" "https://a.vn/x?q=1,2&b=3"'))
+
     def test_path_is_quoted_and_missing_file_is_reported(self):
         from khanh_tool.core import system
         with tempfile.TemporaryDirectory() as d, \

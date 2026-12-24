@@ -16,7 +16,7 @@ from khanh_tool.core.system import (
     safe_path, safe_copy2, classify_error, shorten_path,
 )
 from khanh_tool.core.command_runner import runner, CmdResult
-from khanh_tool.core.system import is_admin as _check_admin
+from khanh_tool.core.system import is_admin as _check_admin, open_url
 from khanh_tool.services import printer_share
 
 # Compatibility shims for old code
@@ -1415,8 +1415,7 @@ if ($p) {{ $p.PrintTestPage() | Out-Null; 'OK' }} else {{ 'Không tìm thấy m�
             messagebox.showerror("Lỗi", str(e))
 
     def _print_open_url(self, url: str):
-        import webbrowser
-        webbrowser.open(url)
+        open_url(url)
 
     # ─────────────────── SOURCE / TARGET SELECTORS ──────────────
 

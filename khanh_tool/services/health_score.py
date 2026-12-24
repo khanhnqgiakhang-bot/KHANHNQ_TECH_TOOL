@@ -92,7 +92,8 @@ def collect() -> dict:
     """Chup toan bo tinh trang may. Chay tren worker thread (khoang 10-40 giay)."""
     jobs = {"disks": disk_health.collect, "battery": battery_health.collect,
             "events": lambda: event_history.collect(EVENT_DAYS), "security": security_status.collect,
-            "startup": startup_service.list_entries, "volumes": dashboard_service.fixed_volumes}
+            "startup": startup_service.list_entries, "boot": startup_service.boot_time,
+            "volumes": dashboard_service.fixed_volumes}
     raw: dict = {}
     with ThreadPoolExecutor(max_workers=len(jobs)) as ex:
         futures = {k: ex.submit(fn) for k, fn in jobs.items()}
@@ -104,7 +105,8 @@ def collect() -> dict:
                 raw[k] = None
     space, free = space_check(raw["volumes"] or [], os.environ.get("SystemDrive", "C:"))
     checks = (disk_checks(raw["disks"] or []) + [space] + battery_health.checks(raw["battery"])
-              + event_history.checks(raw["events"]) + security_status.checks(raw["security"]))
+              + event_history.checks(raw["events"]) + security_status.checks(raw["security"])
+              + [startup_service.boot_check(raw["boot"])])
     startup, devices = raw["startup"], (raw["security"] or {}).get("devices")
     return {
         "taken": datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -112,7 +114,9 @@ def collect() -> dict:
         "coverage": event_history.coverage_note(raw["events"]) if raw["events"] else "",
         "metrics": {
             "free": free,
-            "startup": None if startup is None else sum(e.enabled for e in startup),
+            # Ten khac "startup" cua ban cu: nay dem ca Run 32-bit va thu muc Startup,
+            # nen khong so voi anh chup cu duoc
+            "startup_apps": None if startup is None else sum(e.enabled for e in startup),
             "devices": None if devices is None else len(devices),
         },
     }
@@ -157,7 +161,7 @@ def compare(before: dict, after: dict) -> list[dict]:
     mb, ma = before["metrics"], after["metrics"]
     fmt = dashboard_service.fmt_bytes
     for key, label, show, sign in (("free", "Dung lượng trống ổ hệ thống", fmt, 1),
-                                   ("startup", "App khởi động cùng Windows", str, -1),
+                                   ("startup_apps", "App khởi động cùng Windows", str, -1),
                                    ("devices", "Thiết bị lỗi driver", str, -1)):
         b, a = mb.get(key), ma.get(key)
         if b is None or a is None:

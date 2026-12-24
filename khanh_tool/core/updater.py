@@ -10,11 +10,11 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
-import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
 
 from khanh_tool.core.constants import APP_VERSION, GITHUB_RELEASES_API, GITHUB_RELEASES_URL, GITHUB_REPO
+from khanh_tool.core.system import open_url
 
 
 @dataclass
@@ -148,7 +148,7 @@ def _check_for_update(timeout: int) -> UpdateInfo:
 
 
 def open_release_page(url: str | None = None) -> None:
-    webbrowser.open(url or GITHUB_RELEASES_URL)
+    open_url(url or GITHUB_RELEASES_URL)
 
 
 # ── Tu dong cap nhat (self-update) ───────────────────────────────

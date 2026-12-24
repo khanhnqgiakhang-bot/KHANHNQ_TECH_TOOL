@@ -4,7 +4,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
-import threading, os, re, time, hashlib, shutil, tempfile, zlib, webbrowser, json, random, subprocess, copy, urllib.request, ctypes
+import threading, os, re, time, hashlib, shutil, tempfile, zlib, json, random, subprocess, copy, urllib.request, ctypes
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from typing import Callable
@@ -17,7 +17,7 @@ from khanh_tool.core.system import (
     safe_path, safe_copy2, classify_error, shorten_path,
 )
 from khanh_tool.core.command_runner import runner, CmdResult
-from khanh_tool.core.system import is_admin as _check_admin
+from khanh_tool.core.system import is_admin as _check_admin, open_url
 
 # Compatibility shims for old code
 def run_cmd(cmd, timeout=180, _silent=False):
@@ -399,7 +399,7 @@ class InstallMixin:
 
     def _sw_install_one(self, sw: dict):
         if not sw.get("winget"):
-            webbrowser.open(sw["url"])
+            open_url(sw["url"])
             self.log(self.log_inst, f"🌐 {sw['name']} → {sw['url']}")
             return
         w = self._inst_app_widgets.get(sw["key"], {})
@@ -437,7 +437,7 @@ class InstallMixin:
         def task():
             self.log(self.log_inst, "=" * 56)
             for sw in no_wg:
-                webbrowser.open(sw["url"])
+                open_url(sw["url"])
                 self.log(self.log_inst, f"🌐 Mở web: {sw['name']}")
                 time.sleep(0.4)
             ok = fail = 0
@@ -475,7 +475,7 @@ class InstallMixin:
             messagebox.showwarning("Lỗi", "Chưa chọn phần mềm nào!")
             return
         for sw in selected:
-            webbrowser.open(sw["url"])
+            open_url(sw["url"])
             self.log(self.log_inst, f"🌐 {sw['icon']} {sw['name']} → {sw['url']}")
         self.log(self.log_inst, f"✅ Đã mở {len(selected)} trang")
 

@@ -1,12 +1,16 @@
 """
 khanh_tool.services.security_status
 Trang thai bao mat (CHI DOC): TPM, Secure Boot, BitLocker, diet virus, tuong lua,
-va so thiet bi loi driver. Khong bao gio doc/ghi khoa khoi phuc BitLocker.
+Windows Update va so thiet bi loi driver. Khong bao gio doc/ghi khoa khoi phuc BitLocker.
 Khong import tkinter.
 """
 from __future__ import annotations
 
+from datetime import datetime
+
 from khanh_tool.core.command_runner import runner
+
+UPDATE_STALE_DAYS = 90
 
 _PS = r"""
 $ErrorActionPreference = 'Stop'
@@ -46,6 +50,33 @@ Read-Part 'devices' {
     ,@(Get-CimInstance Win32_PnPEntity -Filter 'ConfigManagerErrorCode <> 0' |
         Where-Object { $_.ConfigManagerErrorCode -notin 22, 24, 45 } | ForEach-Object {
             @{ name = "$($_.Name)"; code = [int]$_.ConfigManagerErrorCode } })
+}
+Read-Part 'updates' {
+    $fmt = 'yyyy-MM-dd'
+    $s = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
+    $n = $s.GetTotalHistoryCount()
+    # Bo app Store, du lieu nhan dien virus va cong cu quet ma doc hang thang
+    $h = @(if ($n) { $s.QueryHistory(0, [Math]::Min($n, 400)) | Where-Object {
+        $_.Operation -eq 1 -and $_.Title -and $_.Date.Year -gt 2000 -and
+        $_.ClientApplicationID -notlike 'Acquisition*' -and
+        $_.Title -notmatch 'KB2267602|KB4052623|KB890830|^9[A-Z0-9]{11}-' } })
+    $done = @($h | Where-Object { $_.ResultCode -in 2, 3 })
+    $last = @($done | Where-Object { $_.Title -match 'KB\d{6,}' } | ForEach-Object { $_.Date.ToLocalTime() })
+    # Get-HotFix cham (hon 10 giay o may cu) nen chi dung khi lich su bi xoa
+    if (-not $last.Count) {
+        $last = @(Get-HotFix | ForEach-Object { $_.InstalledOn } | Where-Object { $_ })
+    }
+    $last = $last | Sort-Object -Descending | Select-Object -First 1
+    $since = [DateTime]::UtcNow.AddDays(-30)
+    $failed = @($h | Where-Object { $_.ResultCode -in 4, 5 -and $_.Date -gt $since } | Group-Object Title |
+        ForEach-Object {
+            $f = @($_.Group | Sort-Object Date -Descending)[0]
+            if (-not @($done | Where-Object { $_.Title -eq $f.Title -and $_.Date -gt $f.Date }).Count) {
+                @{ title = $f.Title; code = '0x{0:X8}' -f $f.HResult; count = $_.Count }
+            }
+        })
+    @{ last = $(if ($last) { $last.ToString($fmt) } else { '' }); failed = $failed
+       disabled = ((Get-CimInstance Win32_Service -Filter "Name='wuauserv'").StartMode -eq 'Disabled') }
 }
 $r.errors = $errors
 $r | ConvertTo-Json -Depth 4 -Compress
@@ -89,6 +120,27 @@ def _bitlocker(volumes: list[dict]) -> tuple[str, str, str]:
         if no_key:
             note += f". Ổ {', '.join(no_key)} chưa có khoá khôi phục dạng số"
     return "info", "; ".join(parts) or "Không có ổ hỗ trợ", note
+
+
+def _updates(up: dict, now: datetime) -> tuple[str, str, str]:
+    level, notes = "ok", []
+    if up.get("last"):
+        day = datetime.strptime(up["last"], "%Y-%m-%d")
+        days = max(0, (now - day).days)
+        value = f"Cập nhật gần nhất {day:%d/%m/%Y} ({days} ngày trước)"
+        if days > UPDATE_STALE_DAYS:
+            level = "warn"
+            notes.append("Đã lâu chưa cập nhật")
+    else:
+        level, value = "unknown", "Không thấy lịch sử cập nhật"
+    failed = up.get("failed") or []
+    if failed:
+        level = "warn"
+        value += f"; {len(failed)} bản cài lỗi trong 30 ngày"
+        notes += [f"{f['title']} (mã {f['code']})" for f in failed[:3]]
+    if up.get("disabled"):
+        notes.append("Dịch vụ Windows Update đang bị tắt")
+    return level, value, "; ".join(notes)
 
 
 def checks(d: dict | None) -> list[dict]:
@@ -141,6 +193,10 @@ def checks(d: dict | None) -> list[dict]:
         add("firewall", "Tường lửa", "warn" if off else "ok",
             f"Đang tắt: {', '.join(off)}" if off else "Đang bật",
             "Bỏ qua nếu máy dùng tường lửa của hãng khác" if off else "")
+
+    up = read("updates", "Windows Update")
+    if up is not None:
+        add("updates", "Windows Update", *_updates(up, datetime.now()))
 
     dev = read("devices", "Thiết bị lỗi driver")
     if dev is not None:

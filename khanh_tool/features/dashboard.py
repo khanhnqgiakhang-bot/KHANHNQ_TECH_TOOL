@@ -6,9 +6,9 @@ from __future__ import annotations
 
 import threading
 import tkinter as tk
-import webbrowser
 
 from khanh_tool.core.constants import C
+from khanh_tool.core.system import open_url
 from khanh_tool.services import dashboard_service as ds
 
 _LIVE_MS = 2000
@@ -342,4 +342,4 @@ class DashboardMixin:
             from tkinter import messagebox
             messagebox.showinfo("Chưa có thông tin", "Đang đọc thông tin máy, vui lòng chờ…")
             return
-        webbrowser.open(ds.driver_url(d.get("vendor", ""), d.get("model", ""), d.get("serial", "")))
+        open_url(ds.driver_url(d.get("vendor", ""), d.get("model", ""), d.get("serial", "")))

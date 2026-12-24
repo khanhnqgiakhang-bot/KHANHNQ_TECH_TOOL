@@ -1489,82 +1489,101 @@ ForEach-Object {
                 self.log(self.log_sys, f"✅ Đã lên lịch Chkdsk. rc={code}")
             threading.Thread(target=task, daemon=True).start()
 
-    def _startup_list(self):
+    def _startup_load(self, then) -> None:
+        """Đọc mọi mục khởi động ở nền rồi gọi then(items, tasks_ok, boot) trên luồng chính."""
+        from khanh_tool.services import startup_service
+        self.log(self.log_sys, "🚀 Đang đọc app khởi động và chữ ký số… (khoảng 5-15 giây)")
+
         def task():
-            self.log(self.log_sys, "🚀 Startup items (registry) — dùng [Bật/Tắt Startup] để quản lý:")
-            self.log(self.log_sys, "─" * 56)
-            from khanh_tool.services import startup_service
-            try:
-                items = startup_service.list_entries()
-            except OSError as e:
-                self.log(self.log_sys, f"❌ Không đọc được danh sách khởi động: {e}")
+            items, tasks_ok = startup_service.list_all()
+            return items, tasks_ok, startup_service.boot_check(startup_service.boot_time())
+
+        def done(res):
+            if not res.success:
+                self.log(self.log_sys, f"❌ Không đọc được danh sách khởi động: {res.error}")
                 return
+            items, tasks_ok, boot = res.value
+            if not tasks_ok:
+                self.log(self.log_sys, "⚠ Không đọc được Task Scheduler — danh sách thiếu tác vụ hẹn giờ")
+            then(items, tasks_ok, boot)
+
+        self.tq.submit("general", task, on_done=done,
+                       on_busy=lambda: self.log(self.log_sys, "⏳ Đang có việc khác chạy — đợi xong rồi bấm lại."))
+
+    def _startup_list(self):
+        def show(items, _tasks_ok, boot):
+            self.log(self.log_sys, "─" * 56)
+            self.log(self.log_sys, f"⏱ {boot['title']}: {boot['value']}")
+            if boot["note"]:
+                self.log(self.log_sys, f"    {boot['note']}")
+            source = None
             for it in items:
-                icon = "✅" if it.enabled else "❌"
-                self.log(self.log_sys, f"  {icon} [{it.hive}] {it.name} = {it.command}")
+                if it.source != source:
+                    source = it.source
+                    self.log(self.log_sys, f"📂 {source}")
+                self.log(self.log_sys, f"  {'✅' if it.enabled else '❌'} {it.name}  —  {it.publisher}")
+                self.log(self.log_sys, f"      {it.command}")
             if not items:
-                self.log(self.log_sys, "  (Không có mục nào trong khoá Run)")
-        threading.Thread(target=task, daemon=True).start()
+                self.log(self.log_sys, "  (Không có mục khởi động nào)")
+            odd = sum(it.trusted is False for it in items)
+            self.log(self.log_sys, f"Tổng {len(items)} mục, đang bật {sum(it.enabled for it in items)}"
+                     + (f", {odd} mục cần xem lại (dấu ⚠)" if odd else ""))
+        self._startup_load(show)
 
     def _startup_manager(self):
         """
-        Mở dialog quản lý Startup Apps — bật/tắt các mục trong khoá Run
-        qua StartupApproved (giống Task Manager), không xoá lệnh gốc.
+        Mở dialog quản lý khởi động: registry, thư mục Startup, tác vụ hẹn giờ.
+        Tắt giống Task Manager / Task Scheduler, không xoá lệnh gốc.
         """
-        from khanh_tool.services import startup_service
-        try:
-            items = startup_service.list_entries()
-        except OSError as e:
-            messagebox.showerror("Startup Manager",
-                                 f"Không đọc được danh sách khởi động:\n{e}")
-            return
+        self._startup_load(self._startup_dialog)
 
+    def _startup_dialog(self, items, tasks_ok, boot):
+        from khanh_tool.services import startup_service
         if not items:
-            messagebox.showinfo("Startup Manager",
-                "Không tìm thấy startup item nào.\n"
-                "(Lưu ý: Task Manager startup có thể dùng Task Scheduler,\n"
-                " không nằm trong registry Run key.)")
+            messagebox.showinfo("Startup Manager", "Không tìm thấy mục khởi động nào.")
             return
 
         # ── Build popup window ─────────────────────────────────
         win = tk.Toplevel(self.root)
         win.title("🚀 Startup Apps Manager")
-        win.geometry("820x520")
+        win.geometry("1080x580")
         win.configure(bg=C["bg"])
         win.grab_set()
 
         tk.Label(win, text="🚀 Quản lý ứng dụng khởi động cùng Windows",
                  bg=C["bg"], fg=C["accent"], font=self._flb).pack(pady=(10, 4))
+        tk.Label(win, text=f"⏱ {boot['title']}: {boot['value']}" + (f"  ({boot['note']})" if boot["note"] else ""),
+                 bg=C["bg"], fg=C["text"], font=self._fd).pack()
         tk.Label(win,
-                 text="  ✅ Enabled = khởi động cùng Windows  |  ❌ Disabled = đã tắt (giống Task Manager, bật lại được)",
+                 text="✅ Đang bật  |  ❌ Đã tắt, bật lại được  |  ⚠ Nên xem lại. "
+                      "Tắt tác vụ cập nhật (Edge, Google…) thì app đó có thể không tự cập nhật nữa."
+                      + ("" if tasks_ok else "\n⚠ Không đọc được Task Scheduler, danh sách thiếu tác vụ hẹn giờ."),
                  bg=C["bg"], fg=C["text_dim"], font=self._fd).pack()
 
         frame = tk.Frame(win, bg=C["bg"])
         frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=6)
 
-        cols = ("Status", "Name", "Hive", "Command")
+        cols = ("Status", "Name", "Source", "Publisher", "Command")
         tree = ttk.Treeview(frame, columns=cols, show="headings", height=15)
-        tree.heading("Status",  text="Status",  anchor=tk.W)
-        tree.heading("Name",    text="Tên App",  anchor=tk.W)
-        tree.heading("Hive",    text="Registry", anchor=tk.W)
-        tree.heading("Command", text="Command",  anchor=tk.W)
-        tree.column("Status",  width=80,  stretch=False)
-        tree.column("Name",    width=160, stretch=False)
-        tree.column("Hive",    width=60,  stretch=False)
-        tree.column("Command", width=420)
+        for col, text, width in (("Status", "Bật", 45), ("Name", "Tên", 210), ("Source", "Nguồn", 190),
+                                 ("Publisher", "Nhà phát hành", 230), ("Command", "Lệnh", 380)):
+            tree.heading(col, text=text, anchor=tk.W)
+            tree.column(col, width=width, stretch=(col == "Command"))
         sb = ttk.Scrollbar(frame, orient=tk.VERTICAL, command=tree.yview)
         tree.configure(yscrollcommand=sb.set)
         tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         sb.pack(side=tk.RIGHT, fill=tk.Y)
 
         def _row(it):
-            return {"values": ("✅" if it.enabled else "❌", it.name, it.hive, it.command),
-                    "tags": ("ITEM" if it.enabled else "DISABLED",)}
+            tag = "DISABLED" if not it.enabled else "ODD" if it.trusted is False else "ITEM"
+            return {"values": ("✅" if it.enabled else "❌", it.name.rsplit("\\", 1)[-1], it.source,
+                               it.publisher, it.command), "tags": (tag,)}
 
         for it in items:
             tree.insert("", tk.END, **_row(it))
 
         tree.tag_configure("ITEM",     foreground="#86efac")  # green
+        tree.tag_configure("ODD",      foreground="#fbbf24")  # yellow
         tree.tag_configure("DISABLED", foreground="#f87171")  # red
 
         # ── Button bar ────────────────────────────────────────
@@ -1573,31 +1592,43 @@ ForEach-Object {
             if not sel:
                 messagebox.showwarning("Chưa chọn", "Chọn 1 ứng dụng trong danh sách!",
                                        parent=win); return
-            idx = tree.index(sel[0])
-            it  = items[idx]
+            row = sel[0]
+            it  = items[tree.index(row)]
             action = "Tắt" if it.enabled else "Bật"
-            try:
-                startup_service.set_enabled(it, not it.enabled)
-            except PermissionError:
-                messagebox.showerror("Lỗi", f"Không thể {action}: cần quyền Admin.", parent=win)
-                return
-            except OSError as e:
-                messagebox.showerror("Lỗi", f"Không thể {action}:\n{e}", parent=win)
-                return
-            tree.item(sel[0], **_row(it))
-            self.log(self.log_sys, f"🚀 Startup '{it.name}': {action}")
-            log_event(f"Startup toggle: '{it.name}' → {action}", "INFO")
+
+            def run():
+                try:
+                    startup_service.set_enabled(it, not it.enabled)
+                except PermissionError:
+                    raise RuntimeError("Cần quyền Admin.") from None
+
+            def done(res):
+                if res.success:
+                    self.log(self.log_sys, f"🚀 Startup '{it.name}': {action}")
+                    log_event(f"Startup toggle: '{it.name}' → {action}", "INFO")
+                if not win.winfo_exists():
+                    return
+                if not res.success:
+                    messagebox.showerror("Lỗi", f"Không thể {action}:\n{res.error}", parent=win)
+                    return
+                tree.item(row, **_row(it))
+
+            # Tác vụ hẹn giờ phải gọi PowerShell vài giây nên chạy nền
+            self.tq.submit("general", run, on_done=done, on_busy=lambda: messagebox.showinfo(
+                "Đang bận", "Đang có việc khác chạy — đợi xong rồi bấm lại.", parent=win))
 
         def _open_folder():
             sel = tree.selection()
             if not sel: return
-            idx = tree.index(sel[0])
-            path_str = items[idx].command.split('"')[1] if '"' in items[idx].command                        else items[idx].command.split()[0]
+            path_str = items[tree.index(sel[0])].path
+            if not path_str or not os.path.exists(path_str):
+                messagebox.showinfo("Mở thư mục", "Không thấy file của mục này trên máy.", parent=win)
+                return
             try:
                 import subprocess as _sp
                 _sp.Popen(f'explorer /select,"{path_str}"')
-            except Exception:
-                pass
+            except OSError as e:
+                messagebox.showerror("Lỗi", str(e), parent=win)
 
         btn_bar = tk.Frame(win, bg=C["bg"])
         btn_bar.pack(pady=8)

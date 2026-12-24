@@ -1,7 +1,32 @@
 # KHANHNQ TECH TOOL - build.spec
 # Chay: python -m PyInstaller build.spec
+import re
 from pathlib import Path
+from PyInstaller.utils.win32.versioninfo import (
+    FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo,
+)
 ROOT = Path(SPECPATH)
+
+# Thong tin hien trong Properties > Details, lay tu APP_VERSION
+APP_VERSION = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"',
+                        (ROOT / 'core' / 'constants.py').read_text(encoding='utf-8'), re.M).group(1)
+_nums = tuple(int(n) for n in re.findall(r'\d+', APP_VERSION)[:3]) + (0,)
+version_info = VSVersionInfo(
+    ffi=FixedFileInfo(filevers=_nums, prodvers=_nums),
+    kids=[
+        StringFileInfo([StringTable('040904B0', [
+            StringStruct('CompanyName', 'KHANHNQ'),
+            StringStruct('FileDescription', 'KHANHNQ TECH TOOL'),
+            StringStruct('FileVersion', APP_VERSION),
+            StringStruct('InternalName', 'KHANHNQ_TECH_TOOL'),
+            StringStruct('LegalCopyright', 'Copyright (c) 2026 KHANHNQ - MIT License'),
+            StringStruct('OriginalFilename', 'KHANHNQ_TECH_TOOL.exe'),
+            StringStruct('ProductName', 'KHANHNQ TECH TOOL'),
+            StringStruct('ProductVersion', APP_VERSION),
+        ])]),
+        VarFileInfo([VarStruct('Translation', [0x0409, 1200])]),
+    ],
+)
 block_cipher = None
 a = Analysis(
     [str(ROOT / 'run.py')],
@@ -120,6 +145,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    version=version_info,
     uac_admin=True,
     uac_uiaccess=False,
 )
