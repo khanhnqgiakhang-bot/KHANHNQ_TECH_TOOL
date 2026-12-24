@@ -12,6 +12,7 @@ from khanh_tool.core.constants import C
 from khanh_tool.core.logger import log_event
 from khanh_tool.core.models import OptAction, session_record
 from khanh_tool.core.system import fmt_size, get_dir_size, is_admin
+from khanh_tool.services import optimize_undo
 
 
 def run_cmd(cmd, timeout=180, _silent=False):
@@ -387,13 +388,6 @@ class OptimizeMixin:
             except Exception:
                 pass
 
-            try:
-                ev = Path(r"C:\Windows\System32\winevt\Logs")
-                if ev.exists() and get_dir_size(ev) > 512 * 1024 * 1024:
-                    rec.add("cleanup_event_logs")
-            except Exception:
-                pass
-
             rc_dt, out_dt = run_cmd("sc query DiagTrack", timeout=5)
             if rc_dt == 0 and "RUNNING" in (out_dt or "").upper():
                 rec.update({"disable_diagtrack_svc", "disable_telemetry"})
@@ -496,10 +490,20 @@ class OptimizeMixin:
                         pass
                 t0 = time.time()
                 try:
+                    if not optimize_undo.before_run(act.key):
+                        self.log(self.log_opt, "  ⚠ Không đọc được hết giá trị cũ — phần thiếu "
+                                               "khi hoàn tác sẽ về mặc định Windows")
+                except Exception as e:
+                    self.log(self.log_opt, f"  ⚠ Không lưu được giá trị cũ: {e}")
+                try:
                     good = act.run(lambda m: self.log(self.log_opt, m))
                 except Exception as e:
                     self.log(self.log_opt, f"  ❌ Exception: {e}")
                     good = False
+                try:
+                    optimize_undo.after_run(act.key)
+                except Exception as e:
+                    self.log(self.log_opt, f"  ⚠ Không cập nhật được bản lưu hoàn tác: {e}")
                 self._opt_set_state(act.key, "ok" if good else "fail")
                 if good:
                     ok += 1
@@ -543,7 +547,14 @@ class OptimizeMixin:
         if act.requires_admin and not is_admin():
             messagebox.showwarning("Cần Admin", "Mục này cần quyền Administrator để hoàn tác.")
             return
-        if not messagebox.askyesno("Hoàn tác", f"Hoàn tác mục:\n\n{act.title}\n\nTiếp tục?"):
+        rec = optimize_undo.get_record(act.key)
+        if rec:
+            note = f"Trả về giá trị của máy đã lưu lúc {rec['taken']}."
+        elif act.key in optimize_undo.TARGETS:
+            note = "Chưa lưu giá trị cũ của máy này: sẽ đặt về mặc định Windows."
+        else:
+            note = "Mục này không lưu được giá trị cũ, chỉ chạy bước hoàn tác có sẵn."
+        if not messagebox.askyesno("Hoàn tác", f"Hoàn tác mục:\n\n{act.title}\n\n{note}\n\nTiếp tục?"):
             return
 
         def task():
@@ -553,7 +564,7 @@ class OptimizeMixin:
             if btn:
                 self.root.after(0, lambda: btn.configure(text="...", state=tk.DISABLED))
             try:
-                ok = act.revert(lambda m: self.log(self.log_opt, m))
+                ok = optimize_undo.restore(act.key, act.revert, lambda m: self.log(self.log_opt, m))
             except Exception as e:
                 ok = False
                 self.log(self.log_opt, f"  ❌ {e}")
@@ -569,16 +580,21 @@ class OptimizeMixin:
         if not selected:
             messagebox.showinfo("Hoàn tác", "Không có mục đã chọn nào hỗ trợ hoàn tác.")
             return
-        if not messagebox.askyesno("Hoàn tác", f"Hoàn tác {len(selected)} mục đã chọn?\n\nTiếp tục?"):
+        no_rec = [a.title for a in selected if not optimize_undo.get_record(a.key)]
+        note = ("\n\nChưa lưu giá trị cũ, sẽ dùng bước hoàn tác mặc định:\n"
+                + "\n".join(f"• {t}" for t in no_rec[:12])
+                + (f"\n… và {len(no_rec) - 12} mục nữa" if len(no_rec) > 12 else "")) if no_rec else ""
+        if not messagebox.askyesno("Hoàn tác", f"Hoàn tác {len(selected)} mục đã chọn?{note}\n\nTiếp tục?"):
             return
 
         def task():
             ok = fail = 0
             self.log(self.log_opt, "─" * 56)
             self.log(self.log_opt, f"↩ Hoàn tác {len(selected)} mục...")
-            for a in selected:
+            for a in reversed(selected):  # nguoc thu tu chay
+                self.log(self.log_opt, f"↩ {a.title}")
                 try:
-                    good = a.revert(lambda m: self.log(self.log_opt, m))
+                    good = optimize_undo.restore(a.key, a.revert, lambda m: self.log(self.log_opt, m))
                 except Exception as e:
                     good = False
                     self.log(self.log_opt, f"  ❌ {a.title}: {e}")

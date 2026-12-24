@@ -74,6 +74,7 @@ a = Analysis(
         'khanh_tool.services.disk_health',
         'khanh_tool.services.event_history',
         'khanh_tool.services.health_score',
+        'khanh_tool.services.optimize_undo',
         'khanh_tool.services.security_status',
         'khanh_tool.services.startup_service',
         'khanh_tool.services.system_service',

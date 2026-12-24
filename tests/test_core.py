@@ -17,8 +17,8 @@ from khanh_tool.features import printer
 from khanh_tool.features.docx import engine
 from khanh_tool.features.health_report import health_section
 from khanh_tool.services import (
-    battery_health, disk_health, event_history, health_score, printer_share,
-    security_status, startup_service,
+    battery_health, disk_health, event_history, health_score, optimize_undo,
+    printer_share, security_status, startup_service,
 )
 
 
@@ -603,6 +603,154 @@ class HealthScoreTests(unittest.TestCase):
         self.assertNotIn("mdsched", out)
         self.assertIn("So sánh trước và sau", out)
         self.assertNotIn("So sánh trước và sau", health_section(snap, None))
+
+
+class OptimizeUndoTests(unittest.TestCase):
+    """Khoa registry tam trong HKCU va lenh gia lap, khong doi cai dat that."""
+
+    def setUp(self):
+        self.key = "SOFTWARE\\KhanhToolTest_" + uuid.uuid4().hex
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.addCleanup(self._wipe)
+        regs = [("reg", "HKCU", self.key, n) for n in ("A", "B")]
+        for p in (
+            mock.patch.object(optimize_undo, "store_path",
+                              lambda: Path(self.dir.name) / "undo.json"),
+            mock.patch.dict(optimize_undo.TARGETS, {"t_reg": regs, "t_svc": [("svc", "X")],
+                                                    "t_plans": [("plans",)]}),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+        self.default = mock.Mock(return_value=True)
+
+    def _wipe(self):
+        try:
+            winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER, self.key, winreg.KEY_WOW64_64KEY)
+        except FileNotFoundError:
+            pass
+
+    def _put(self, name, value, kind=winreg.REG_DWORD):
+        optimize_undo._reg_write({"exists": True, "kind": kind, "value": value},
+                                 "HKCU", self.key, name)
+
+    def _get(self, name):
+        return optimize_undo._reg_value("HKCU", self.key, name)
+
+    def _run(self, key, change):
+        self.assertTrue(optimize_undo.before_run(key))
+        change()
+        optimize_undo.after_run(key)
+
+    def _undo(self, key):
+        return optimize_undo.restore(key, self.default, lambda _m: None)
+
+    def test_every_setting_action_is_covered(self):
+        acts = {a.key for a in optimize_catalog() if a.can_revert}
+        keys = {k for k in optimize_undo.TARGETS if not k.startswith("t_")}
+        # Go app khong co "gia tri cu" de luu
+        self.assertEqual(acts - keys, {"debloat_light", "debloat_onedrive"})
+        self.assertEqual(keys - acts, set())
+
+    def test_restores_old_value_and_removes_added_value(self):
+        self._put("A", 0x80000002)
+        self._run("t_reg", lambda: (self._put("A", 1), self._put("B", 1)))
+        self.assertTrue(self._undo("t_reg"))
+        self.assertEqual(self._get("A"), (0x80000002, winreg.REG_DWORD))
+        self.assertIsNone(self._get("B"))
+        self.default.assert_not_called()
+        self.assertIsNone(optimize_undo.get_record("t_reg"))
+
+    def test_restores_multi_string(self):
+        old = ["C:\\pagefile.sys 1024 4096", "D:\\pagefile.sys 0 0"]
+        self._put("A", old, winreg.REG_MULTI_SZ)
+        self._run("t_reg", lambda: self._put("A", ["?:\\pagefile.sys"], winreg.REG_MULTI_SZ))
+        self.assertTrue(self._undo("t_reg"))
+        self.assertEqual(self._get("A"), (old, winreg.REG_MULTI_SZ))
+
+    def test_running_twice_keeps_original(self):
+        self._put("A", 7)
+        for _ in range(2):
+            self._run("t_reg", lambda: self._put("A", 0))
+        self.assertTrue(self._undo("t_reg"))
+        self.assertEqual(self._get("A")[0], 7)
+
+    def test_change_made_outside_tool_becomes_new_original(self):
+        self._put("A", 7)
+        self._run("t_reg", lambda: self._put("A", 0))
+        self._put("A", 5)
+        self._run("t_reg", lambda: self._put("A", 0))
+        self.assertTrue(self._undo("t_reg"))
+        self.assertEqual(self._get("A")[0], 5)
+
+    def test_no_record_or_other_machine_uses_default(self):
+        self.assertTrue(self._undo("t_reg"))
+        self.default.assert_called_once()
+        self._run("t_reg", lambda: None)
+        with mock.patch.dict("os.environ", {"COMPUTERNAME": "MAY-KHAC"}):
+            self.assertIsNone(optimize_undo.get_record("t_reg"))
+
+    def test_unreadable_part_uses_default_then_known_values(self):
+        self._put("A", 7)
+        real = optimize_undo._reg_read
+        with mock.patch.dict(optimize_undo._READ, {
+                "reg": lambda h, p, n: None if n == "B" else real(h, p, n)}):
+            self.assertFalse(optimize_undo.before_run("t_reg"))
+        self.default.side_effect = lambda _log: self._put("A", 1) or True
+        self.assertTrue(self._undo("t_reg"))
+        self.default.assert_called_once()
+        self.assertEqual(self._get("A")[0], 7)
+
+    def test_failed_restore_is_reported_and_record_kept(self):
+        self._put("A", 7)
+        self._run("t_reg", lambda: self._put("A", 0))
+        with mock.patch.dict(optimize_undo._WRITE, {"reg": lambda *_a: None}):
+            self.assertFalse(self._undo("t_reg"))
+        self.assertIsNotNone(optimize_undo.get_record("t_reg"))
+
+    def test_service_start_type_and_running_state(self):
+        svc = {"exists": True, "start": "delayed-auto", "running": True}
+        now = dict(svc)
+
+        def cmd(args, timeout=None):
+            if args[1] == "config":
+                now["start"] = args[4]
+            elif args[1] == "start":
+                now["running"] = True
+            return mock.Mock(ok=True, stdout="")
+        with mock.patch.dict(optimize_undo._READ, {"svc": lambda _n: dict(now)}), \
+                mock.patch.object(optimize_undo.runner, "cmd", cmd):
+            self._run("t_svc", lambda: now.update(start="disabled", running=False))
+            self.assertTrue(self._undo("t_svc"))
+            self.assertEqual(now, svc)
+            # May da tat san dich vu: hoan tac khong duoc bat len
+            now.update(start="disabled", running=False)
+            self._run("t_svc", lambda: None)
+            self.assertTrue(self._undo("t_svc"))
+            self.assertEqual((now["start"], now["running"]), ("disabled", False))
+
+    def test_only_deletes_power_plan_created_by_tool(self):
+        a, b, new = (str(uuid.uuid4()) for _ in range(3))
+        st = {"schemes": [a, b], "active": b}
+
+        def cmd(args, timeout=None):
+            if args[1] == "/setactive":
+                st["active"] = args[2]
+            elif args[1] == "/delete":
+                self.assertNotEqual(args[2], st["active"])
+                st["schemes"].remove(args[2])
+            out = st["active"] if args[1] == "/getactivescheme" else "\n".join(st["schemes"])
+            return mock.Mock(ok=True, stdout=out)
+        with mock.patch.object(optimize_undo.runner, "cmd", cmd):
+            self._run("t_plans", lambda: st["schemes"].append(new))
+            st["active"] = new
+            self.assertTrue(self._undo("t_plans"))
+        self.assertEqual(st, {"schemes": [a, b], "active": b})
+
+    def test_event_log_cleanup_is_limited_and_not_marked_safe(self):
+        act = next(a for a in optimize_catalog() if a.key == "cleanup_event_logs")
+        self.assertEqual(act.risk, "warn")
+        self.assertEqual(act.describe(), ["wevtutil cl Application && wevtutil cl System"])
 
 
 if __name__ == "__main__":

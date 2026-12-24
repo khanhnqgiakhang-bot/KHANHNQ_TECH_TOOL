@@ -112,23 +112,13 @@ Get-ChildItem "C:\Windows\Prefetch" -Filter "*.pf" -EA SilentlyContinue |
                   category="🧹 Dọn dẹp", risk="warn", estimated_time="15-45 phút",
                   feasibility_check=_admin_only),
 
-        PsAction("cleanup_event_logs",
-                 "🧹 Xóa Event Logs",
-                 "Xóa Application, System logs — giữ Security log.",
-                 script=r"""
-$cleared = 0
-Get-WinEvent -ListLog * -EA SilentlyContinue |
-  Where-Object { $_.LogName -notmatch 'Security' -and $_.RecordCount -gt 0 } |
-  ForEach-Object {
-    try { [System.Diagnostics.Eventing.Reader.EventLogSession]::GlobalSession.ClearLog($_.LogName); $cleared++ }
-    catch {}
-  }
-"Da xoa $cleared event logs"
-""",
-                 cmd_fallback=r'wevtutil el | findstr /v Security | for /f %L in (more) do wevtutil cl %L 2>nul',
-                 requires_admin=True, timeout=60,
-                 category="🧹 Dọn dẹp", risk="safe", estimated_time="< 1 phút",
-                 feasibility_check=_admin_only),
+        CmdAction("cleanup_event_logs",
+                  "🧹 Xóa Event Logs",
+                  "Chỉ xóa log Application và System. Mất lịch sử lỗi của máy, không lấy lại được.",
+                  "wevtutil cl Application && wevtutil cl System",
+                  requires_admin=True, timeout=60,
+                  category="🧹 Dọn dẹp", risk="warn", estimated_time="< 1 phút",
+                  feasibility_check=_admin_only),
 
         PsAction("cleanup_thumbnail_cache",
                  "🧹 Xóa Thumbnail Cache",
