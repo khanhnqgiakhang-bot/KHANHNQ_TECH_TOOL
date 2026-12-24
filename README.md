@@ -2,7 +2,7 @@
 
 Bộ công cụ hỗ trợ kỹ thuật viên Windows: sao lưu/khôi phục dữ liệu, tối ưu, sửa lỗi hệ thống, cài phần mềm hàng loạt và bàn giao máy — tất cả trong một ứng dụng desktop Tkinter, giao diện tối kiểu GitHub Dark.
 
-- **Phiên bản:** `v5.18.1-stable`
+- **Phiên bản:** `v5.19.0-stable`
 - **Nền tảng:** Windows 10 / 11 (64-bit), chạy với quyền Administrator
 - **Ngôn ngữ:** Python 3.9+ — chỉ dùng thư viện chuẩn, không cần `pip install` để chạy
 - **Giấy phép:** [MIT](LICENSE) — dùng lại, sửa đổi, phân phối tự do
@@ -21,7 +21,7 @@ Bộ công cụ hỗ trợ kỹ thuật viên Windows: sao lưu/khôi phục d�
 | Tab | Nội dung |
 |---|---|
 | **Cấu hình** | Bảo mật & tường lửa, quyền riêng tư (Privacy), Windows Update, danh tính máy; khóa mật khẩu mở tool, đổi mật khẩu Local User; thiết lập nhanh sau cài Windows, hiệu năng, thời gian ngủ/tắt màn hình, giao diện |
-| **Tối ưu** | ~36 hành động chia nhóm: Dọn dẹp, Hiệu năng, Privacy, Dịch vụ, Debloat, Sửa hệ thống, Mạng — mỗi hành động đều có **undo** |
+| **Tối ưu** | 33 hành động chia nhóm: Dọn dẹp, Hiệu năng, Privacy, Dịch vụ, Debloat, Mạng — mục đổi cài đặt có **hoàn tác về đúng giá trị cũ của máy** (mục dọn dẹp, gỡ app rác thì không) |
 | **Sửa Windows** | Quy trình **"Tam Giác Vàng"**: `DISM /RestoreHealth` → `SFC /scannow` → `DISM /StartComponentCleanup`; sửa chữa **offline** bằng `install.wim/esd` (dùng cho WinPE); fix Windows Update (SoftwareDistribution/catroot2); dọn rác nhanh & sâu; reset Winsock/IP; công cụ mạng (ping, tracert, đổi DNS, chọn adapter) |
 | **BSOD** | Phân tích dump & Event Log, **lịch sử lỗi 7/30/90 ngày** (màn hình xanh, tắt đột ngột, WHEA, ổ đĩa, ứng dụng), kiểm tra phần cứng, driver integrity, bảo vệ & khôi phục, Safe Mode & Boot, phân tích bằng AI (Google Gemini) |
 | **Máy in** | Tiện ích Print Spooler, quản lý driver máy in, cài nhanh driver phổ biến, mở công cụ Windows |
