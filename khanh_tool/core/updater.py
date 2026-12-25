@@ -391,6 +391,12 @@ $bak = Join-Path (Split-Path -Parent $src) ('backup-' + (Get-Date -Format 'yyyyM
 $changed = $false
 $files = @()
 $added = @()
+# Khong dung Get-FileHash: khong nap duoc khi tool mo tu PowerShell 7
+function Test-Same([string]$a, [string]$b) {{
+    try {{
+        return [Convert]::ToBase64String([IO.File]::ReadAllBytes($a)) -ceq [Convert]::ToBase64String([IO.File]::ReadAllBytes($b))
+    }} catch {{ return $false }}
+}}
 function Restore-Old {{
     foreach ($rel in $added) {{ Remove-Item -LiteralPath (Join-Path $dst $rel) -Force -ErrorAction SilentlyContinue }}
     $failed = 0
@@ -400,8 +406,7 @@ function Restore-Old {{
         try {{ Copy-Item -LiteralPath $old -Destination (Join-Path $dst $rel) -Force }}
         catch {{
             # File chua bi ghi de (dang khoa) thi noi dung van la ban cu
-            $now = Get-FileHash -LiteralPath (Join-Path $dst $rel) -ErrorAction SilentlyContinue
-            if (-not $now -or $now.Hash -ne (Get-FileHash -LiteralPath $old).Hash) {{ $failed++; Write-Log "Khong tra lai duoc: $rel" }}
+            if (-not (Test-Same (Join-Path $dst $rel) $old)) {{ $failed++; Write-Log "Khong tra lai duoc: $rel" }}
         }}
     }}
     return $failed

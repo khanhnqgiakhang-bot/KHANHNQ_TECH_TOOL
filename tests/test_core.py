@@ -3,6 +3,7 @@ import ctypes
 import hashlib
 import io
 import json
+import os
 import ssl
 import subprocess
 import tempfile
@@ -169,8 +170,16 @@ class UpdaterTests(unittest.TestCase):
         handle = create(str(dst / lock), 0x80000000, 1, None, 3, 0, None) if lock else None
         self.assertNotEqual(handle, ctypes.c_void_p(-1).value)
         try:
+            # Gia lap mo tool tu PowerShell 7: module Utility cua ban 7 dung truoc, 5.1 khong nap duoc Get-FileHash
+            ps7 = Path(d) / "ps7" / "Microsoft.PowerShell.Utility"
+            ps7.mkdir(parents=True)
+            (ps7 / "Microsoft.PowerShell.Utility.psd1").write_text(
+                "@{ ModuleVersion='7.0.0.0'; GUID='1DA87E53-152B-403E-98DC-74D7B4D63D59'; PowerShellVersion='3.0';"
+                " CompatiblePSEditions=@('Core'); NestedModules='Microsoft.PowerShell.Commands.Utility.dll';"
+                " CmdletsToExport=@('Get-Date', 'Get-FileHash') }")
             rc = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1)],
-                                capture_output=True, timeout=60).returncode
+                                capture_output=True, timeout=60,
+                                env={**os.environ, "PSMODULEPATH": str(ps7.parent)}).returncode
         finally:
             if handle:
                 ctypes.WinDLL("kernel32").CloseHandle(ctypes.c_void_p(handle))
