@@ -46,6 +46,7 @@ jobs:
         run: |
           $ver = "${{ github.ref_name }}"
           if (-not $ver) { $ver = "manual" }
+          $ver = $ver -replace '[^\w.\-]', '-'   # ten nhanh co the chua dau /
           Compress-Archive -Path "khanh_tool/dist/KHANHNQ_TECH_TOOL/*" -DestinationPath "KHANHNQ_TECH_TOOL-$ver-windows.zip" -Force
 
       - name: Upload artifact
