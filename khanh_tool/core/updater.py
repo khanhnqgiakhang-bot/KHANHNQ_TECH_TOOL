@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import re
 import shutil
@@ -25,6 +26,7 @@ class UpdateInfo:
     url: str
     notes: str = ""
     asset_url: str = ""
+    sha256: str = ""   # GitHub tu tinh cho moi asset; rong neu khong lay duoc
 
 
 def _norm(v: str) -> tuple[int, ...]:
@@ -111,6 +113,12 @@ def check_for_update(timeout: int = 8) -> UpdateInfo:
         raise UpdateError(explain_error(e)) from e
 
 
+def _digest(asset: dict) -> str:
+    """SHA-256 (hex) GitHub cong bo cho asset, dang 'sha256:<hex>'."""
+    m = re.fullmatch(r"sha256:([0-9a-f]{64})", str(asset.get("digest") or "").lower())
+    return m.group(1) if m else ""
+
+
 def _check_for_update(timeout: int) -> UpdateInfo:
     current = APP_VERSION
     if "YOUR_GITHUB_USER" in (GITHUB_REPO or ""):
@@ -131,20 +139,20 @@ def _check_for_update(timeout: int) -> UpdateInfo:
     html_url = str(data.get("html_url") or GITHUB_RELEASES_URL)
     notes = str(data.get("body") or "")
     asset_url = ""
-    zip_url = exe_url = ""
+    zip_url = exe_url = zip_sha = exe_sha = ""
     for a in data.get("assets") or []:
         name = str(a.get("name") or "").lower()
         url = str(a.get("browser_download_url") or "")
         if not url:
             continue
         if name.endswith(".zip") and not zip_url:
-            zip_url = url
+            zip_url, zip_sha = url, _digest(a)
         elif name.endswith(".exe") and not exe_url:
-            exe_url = url
+            exe_url, exe_sha = url, _digest(a)
     # Uu tien zip (ban onedir) de tu cap nhat duoc ca thu muc _internal
-    asset_url = zip_url or exe_url
+    asset_url, sha256 = (zip_url, zip_sha) if zip_url else (exe_url, exe_sha)
     has_update = _norm(latest) > _norm(current)
-    return UpdateInfo(has_update, current, latest, html_url, notes, asset_url)
+    return UpdateInfo(has_update, current, latest, html_url, notes, asset_url, sha256)
 
 
 def open_release_page(url: str | None = None) -> None:
@@ -247,12 +255,14 @@ def download_asset(
     dest: str | Path,
     on_progress=None,
     timeout: int = 30,
+    sha256: str = "",
 ) -> Path:
     """
     Tai asset release ve `dest`.
 
     on_progress(done_bytes, total_bytes) duoc goi trong worker thread;
     total_bytes = 0 neu server khong gui Content-Length.
+    sha256: neu co thi file tai ve phai khop, sai thi xoa va bao loi.
     """
     from urllib.parse import urlparse
 
@@ -273,6 +283,7 @@ def download_asset(
     dest.parent.mkdir(parents=True, exist_ok=True)
     limit = _MAX_DOWNLOAD_MB * 1024 * 1024
     done = 0
+    digest = hashlib.sha256()
     try:
         with _open(req, timeout) as resp, open(dest, "wb") as f:
             total = int(resp.headers.get("Content-Length") or 0)
@@ -284,6 +295,7 @@ def download_asset(
                 if done > limit:
                     raise UpdateError(f"File tai ve qua lon (> {_MAX_DOWNLOAD_MB} MB)")
                 f.write(chunk)
+                digest.update(chunk)
                 if on_progress:
                     try:
                         on_progress(done, total)
@@ -298,6 +310,11 @@ def download_asset(
 
     if not dest.is_file() or dest.stat().st_size == 0:
         raise UpdateError("File tai ve rong hoac khong ton tai")
+    if not sha256:
+        log_update("Khong co ma SHA-256 tu GitHub, bo qua buoc so khop")
+    elif digest.hexdigest() != sha256.lower():
+        dest.unlink(missing_ok=True)
+        raise UpdateError("File tai ve khong khop ma SHA-256 cua GitHub (tai loi hoac bi thay doi). Thu tai lai.")
     return dest
 
 
@@ -348,7 +365,8 @@ def write_update_script(
     """
     Sinh script PowerShell (tra ve dang text) de thay file sau khi app thoat.
 
-    Tach roi hoan toan khoi app: cho exe het bi khoa -> copy de -> chay lai.
+    Tach roi hoan toan khoi app: cho exe het bi khoa -> sao luu file cu
+    -> copy de -> chay lai. Loi giua chung thi tra lai file cu.
     """
     target_dir = Path(target_dir).resolve()
     payload_dir = Path(payload_dir).resolve()
@@ -369,33 +387,81 @@ function Write-Log([string]$m) {{
 Write-Log 'Script cap nhat da khoi dong'
 $targetExe = Join-Path $dst $exeName
 $srcExe = Join-Path $src $exeName
+$bak = Join-Path (Split-Path -Parent $src) ('backup-' + (Get-Date -Format 'yyyyMMddHHmmss'))
+$changed = $false
+$files = @()
+$added = @()
+function Restore-Old {{
+    foreach ($rel in $added) {{ Remove-Item -LiteralPath (Join-Path $dst $rel) -Force -ErrorAction SilentlyContinue }}
+    $failed = 0
+    foreach ($rel in $files) {{
+        $old = Join-Path $bak $rel
+        if (-not (Test-Path -LiteralPath $old)) {{ continue }}
+        try {{ Copy-Item -LiteralPath $old -Destination (Join-Path $dst $rel) -Force }}
+        catch {{
+            # File chua bi ghi de (dang khoa) thi noi dung van la ban cu
+            $now = Get-FileHash -LiteralPath (Join-Path $dst $rel) -ErrorAction SilentlyContinue
+            if (-not $now -or $now.Hash -ne (Get-FileHash -LiteralPath $old).Hash) {{ $failed++; Write-Log "Khong tra lai duoc: $rel" }}
+        }}
+    }}
+    return $failed
+}}
 try {{
     Write-Log "Bat dau cap nhat: $src -> $dst"
-    if (-not (Test-Path $src)) {{ throw "Khong tim thay goi cap nhat: $src" }}
-    if (-not (Test-Path $srcExe)) {{ throw "Goi cap nhat mat file $exeName. $avHint" }}
+    if (-not (Test-Path -LiteralPath $src)) {{ throw "Khong tim thay goi cap nhat: $src" }}
+    if (-not (Test-Path -LiteralPath $srcExe)) {{ throw "Goi cap nhat mat file $exeName. $avHint" }}
     # Cho app dong han: mo doc quyen file exe, neu con bi khoa thi cho
-    for ($i = 0; $i -lt 120; $i++) {{
+    $free = -not (Test-Path -LiteralPath $targetExe)
+    for ($i = 0; -not $free -and $i -lt 120; $i++) {{
         try {{
             $fs = [System.IO.File]::Open($targetExe, 'Open', 'ReadWrite', 'None')
             $fs.Close()
-            break
+            $free = $true
         }} catch {{
             Start-Sleep -Milliseconds 500
         }}
     }}
+    if (-not $free) {{ throw "$exeName van dang chay hoac bi khoa. Dong han tool roi thu lai." }}
     # Kiem tra lai ngay truoc khi copy: AV co the xoa exe trong luc cho
-    if (-not (Test-Path $srcExe)) {{ throw "Goi cap nhat mat file $exeName truoc khi copy. $avHint" }}
+    if (-not (Test-Path -LiteralPath $srcExe)) {{ throw "Goi cap nhat mat file $exeName truoc khi copy. $avHint" }}
+    # Sao luu moi file sap bi ghi de; loi o buoc nay thi ban cai chua bi dong toi
+    $files = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force | ForEach-Object {{ $_.FullName.Substring($src.Length).TrimStart('\') }})
+    foreach ($rel in $files) {{
+        $cur = Join-Path $dst $rel
+        if (Test-Path -LiteralPath $cur) {{
+            $old = Join-Path $bak $rel
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $old) | Out-Null
+            Copy-Item -LiteralPath $cur -Destination $old -Force
+        }} else {{ $added += $rel }}
+    }}
+    Write-Log "Da sao luu ban cu: $bak"
     # Copy de file (giu nguyen file khac trong thu muc cai dat)
-    Copy-Item -Path (Join-Path $src '*') -Destination $dst -Recurse -Force
-    if (-not (Test-Path $targetExe)) {{ throw "Sau khi copy khong thay $targetExe" }}
+    $changed = $true
+    foreach ($rel in $files) {{
+        $new = Join-Path $dst $rel
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $new) | Out-Null
+        Copy-Item -LiteralPath (Join-Path $src $rel) -Destination $new -Force
+    }}
+    if (-not (Test-Path -LiteralPath $targetExe)) {{ throw "Sau khi copy khong thay $targetExe" }}
+    $changed = $false
     Write-Log 'Copy thanh cong - khoi dong lai tool'
     Start-Process -FilePath $targetExe
     Start-Sleep -Milliseconds 1500
-    Remove-Item -Recurse -Force $src -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $src, $bak -Recurse -Force -ErrorAction SilentlyContinue
     Write-Log 'Hoan tat cap nhat'
 }} catch {{
     $msg = $_.Exception.Message
     Write-Log ('LOI: ' + $msg)
+    if ($changed) {{
+        $failed = Restore-Old
+        if ($failed) {{
+            $msg += "`n`nCon $failed file chua tra lai duoc. Ban cu nam o: $bak"
+        }} else {{
+            $msg += "`n`nDa tra lai ban cu, mo lai tool de dung binh thuong."
+            Remove-Item -LiteralPath $bak -Recurse -Force -ErrorAction SilentlyContinue
+        }}
+        Write-Log "Hoan tac: $failed file loi"
+    }}
     Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
     [System.Windows.Forms.MessageBox]::Show(
         "Tu cap nhat that bai:`n`n$msg`n`nChi tiet: $log",

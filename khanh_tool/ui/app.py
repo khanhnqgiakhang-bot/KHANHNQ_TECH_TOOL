@@ -795,7 +795,7 @@ class TechTool(
             self._set_update_label(txt, C.get("accent2", "#388bfd"))
 
         def _work():
-            updater.download_asset(info.asset_url, zip_path, on_progress=_progress)
+            updater.download_asset(info.asset_url, zip_path, on_progress=_progress, sha256=info.sha256)
             payload_root = updater.extract_update(zip_path, payload)
             updater.verify_payload(payload_root)
             updater.log_update(f"Da giai nen va kiem tra goi: {payload_root}")
@@ -847,8 +847,8 @@ class TechTool(
     def _check_app_password(self) -> None:
         """Simple startup password lock. Hash stored in config; empty = disabled."""
         try:
+            from khanh_tool.core.app_lock import hash_password, is_legacy, verify_password
             from khanh_tool.core.config import config
-            import hashlib
             from tkinter import simpledialog, messagebox
         except Exception:
             return
@@ -865,7 +865,10 @@ class TechTool(
             if entered is None:
                 self.root.destroy()
                 return
-            if hashlib.sha256(entered.encode("utf-8")).hexdigest() == pw_hash:
+            if verify_password(entered, pw_hash):
+                if is_legacy(pw_hash):
+                    config.set("app_password_hash", hash_password(entered))
+                    config.save()
                 try:
                     self.root.deiconify()
                     self.root.lift()

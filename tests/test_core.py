@@ -1,7 +1,13 @@
 """Test toi thieu cho cac phan logic quan trong. Chay: python -m unittest -v (tu thu muc goc)."""
+import ctypes
+import hashlib
 import io
+import json
 import ssl
+import subprocess
 import tempfile
+import threading
+import tkinter as tk
 import unittest
 import urllib.error
 import uuid
@@ -11,10 +17,10 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from khanh_tool.core import updater
+from khanh_tool.core import app_lock, error_hooks, updater
 from khanh_tool.core.models import CmdAction, OptAction, PsAction
 from khanh_tool.core.optimize_catalog import optimize_catalog
-from khanh_tool.features import printer
+from khanh_tool.features import backup, printer, repair_mixin, wifi
 from khanh_tool.features.docx import engine
 from khanh_tool.features.health_report import health_section
 from khanh_tool.services import (
@@ -61,8 +67,9 @@ class UpdaterTests(unittest.TestCase):
 
     def test_script_logs_first_and_checks_exe(self):
         s = updater.write_update_script(Path(tempfile.gettempdir()), Path(tempfile.gettempdir()) / "p'q")
-        self.assertLess(s.index("Script cap nhat da khoi dong"), s.index("Copy-Item"))
-        self.assertLess(s.index("Test-Path $srcExe"), s.index("Copy-Item"))
+        self.assertLess(s.index("Script cap nhat da khoi dong"), s.index("Bat dau cap nhat"))
+        self.assertLess(s.index("Test-Path -LiteralPath $srcExe"), s.index("$changed = $true"))
+        self.assertLess(s.index("Da sao luu ban cu"), s.index("$changed = $true"))
         self.assertIn("p''q", s)
 
     def test_work_dir_is_writable(self):
@@ -115,6 +122,90 @@ class UpdaterTests(unittest.TestCase):
             with self.assertRaises(updater.UpdateError, msg=url):
                 updater.download_asset(url, Path(tempfile.gettempdir()) / "kt_x.zip")
 
+    def test_digest_is_read_from_release(self):
+        body = {"tag_name": "v99.0.0", "assets": [{
+            "name": "a.zip", "browser_download_url": "https://github.com/a.zip", "digest": "sha256:" + "AB" * 32}]}
+        res, _, _ = self._check(io.BytesIO(json.dumps(body).encode()))
+        self.assertEqual(res.sha256, "ab" * 32)
+        self.assertEqual(updater._digest({"digest": None}), "")
+
+    def test_download_checks_sha256(self):
+        def fetch(dest, sha):
+            resp = io.BytesIO(b"data")
+            resp.headers = {}
+            with mock.patch.object(updater, "_open", return_value=resp), mock.patch.object(updater, "log_update"):
+                return updater.download_asset("https://github.com/a.zip", dest, sha256=sha)
+
+        with tempfile.TemporaryDirectory() as d:
+            dest = Path(d) / "a.zip"
+            for sha in ("", hashlib.sha256(b"data").hexdigest()):
+                self.assertEqual(fetch(dest, sha).read_bytes(), b"data")
+            with self.assertRaisesRegex(updater.UpdateError, "SHA-256"):
+                fetch(dest, "0" * 64)
+            self.assertFalse(dest.exists())
+
+    def _install(self, d, lock=None):
+        """Chay that script cap nhat tren thu muc gia; khong mo exe, khong hien hop thoai."""
+        dst, src = Path(d) / "cai [1] dat", Path(d) / "cai [1] dat" / "_update" / "payload"
+        exe = updater.UPDATE_EXE_NAME
+        for base, text, names in ((dst, "cu", (exe, "_internal/a.dll", "_internal/z.dll", "rieng.txt")),
+                                  (src, "moi", (exe, "_internal/a.dll", "_internal/moi.dll", "_internal/z.dll"))):
+            for n in names:
+                (base / n).parent.mkdir(parents=True, exist_ok=True)
+                (base / n).write_text(text)
+        log = Path(d) / "update.log"
+        with mock.patch.object(updater, "update_log_path", lambda: log):
+            script = updater.write_update_script(dst, src)
+        for old, new in (("Start-Process -FilePath", "Write-Log"), ("-lt 120", "-lt 2"),
+                         ("Start-Sleep -Milliseconds 1500", ""),
+                         ("Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue", "exit 3")):
+            self.assertIn(old, script)
+            script = script.replace(old, new)
+        ps1 = Path(d) / "u.ps1"
+        ps1.write_text(script, encoding="utf-8-sig")
+        # Mo kieu chi chia se doc: tien trinh khac doc duoc (sao luu) nhung khong ghi de duoc
+        create = ctypes.WinDLL("kernel32").CreateFileW
+        create.restype = ctypes.c_void_p
+        handle = create(str(dst / lock), 0x80000000, 1, None, 3, 0, None) if lock else None
+        self.assertNotEqual(handle, ctypes.c_void_p(-1).value)
+        try:
+            rc = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1)],
+                                capture_output=True, timeout=60).returncode
+        finally:
+            if handle:
+                ctypes.WinDLL("kernel32").CloseHandle(ctypes.c_void_p(handle))
+        texts = {p.relative_to(dst).as_posix(): p.read_text() for p in dst.rglob("*")
+                 if p.is_file() and "_update" not in p.parts}
+        return rc, texts, log.read_text(encoding="utf-8-sig"), dst
+
+    OLD = {updater.UPDATE_EXE_NAME: "cu", "_internal/a.dll": "cu", "_internal/z.dll": "cu", "rieng.txt": "cu"}
+
+    def test_install_replaces_files_and_cleans_up(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, texts, log, dst = self._install(d)
+            self.assertEqual(rc, 0, log)
+            self.assertEqual(texts, {**{k: "moi" for k in self.OLD}, "_internal/moi.dll": "moi", "rieng.txt": "cu"})
+            self.assertEqual(list((dst / "_update").iterdir()), [])
+
+    def test_install_failure_midway_restores_old_version(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, texts, log, dst = self._install(d, lock="_internal/z.dll")
+            self.assertEqual(rc, 3, log)
+            self.assertIn("Hoan tac: 0 file loi", log)
+            self.assertEqual(texts, self.OLD)
+            self.assertEqual([p.name for p in (dst / "_update").iterdir()], ["payload"])
+
+    def test_install_stops_when_exe_stays_locked(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, texts, log, _ = self._install(d, lock=updater.UPDATE_EXE_NAME)
+            self.assertEqual(rc, 3, log)
+            self.assertNotIn("Da sao luu", log)
+            self.assertEqual(texts, self.OLD)
+
+    def test_script_fits_command_line(self):
+        s = updater.write_update_script(Path("C:/" + "a" * 200), Path("C:/" + "b" * 200))
+        self.assertLess(len(s.encode("utf-16-le")) * 4 / 3, 30000)
+
 
 class PrinterFix709Tests(unittest.TestCase):
     def _run(self, name, ps_outputs):
@@ -148,6 +239,132 @@ class PrinterFix709Tests(unittest.TestCase):
     def test_network_name_kept(self):
         s = printer.PrinterMixin()._print_default_ps(r"\\PC\May'In")
         self.assertIn(r"'\\PC\May''In'", s)
+
+
+class AppLockTests(unittest.TestCase):
+    def test_hash_is_salted_and_verified(self):
+        a, b = app_lock.hash_password("mật khẩu"), app_lock.hash_password("mật khẩu")
+        self.assertNotEqual(a, b)
+        self.assertTrue(app_lock.verify_password("mật khẩu", a))
+        self.assertFalse(app_lock.verify_password("sai", a))
+        self.assertFalse(app_lock.is_legacy(a))
+
+    def test_old_sha256_still_opens(self):
+        old = hashlib.sha256(b"1234").hexdigest()
+        self.assertTrue(app_lock.is_legacy(old))
+        self.assertTrue(app_lock.verify_password("1234", old))
+        self.assertFalse(app_lock.verify_password("12345", old))
+
+    def test_broken_value_does_not_open(self):
+        for bad in ("pbkdf2$x", "pbkdf2$0$00$00", "pbkdf2$1$zz$00", "ế"):
+            self.assertFalse(app_lock.verify_password("1234", bad), bad)
+
+
+class ErrorHookTests(unittest.TestCase):
+    def test_errors_are_logged_and_shown_once(self):
+        root, old = mock.Mock(), threading.excepthook
+        self.addCleanup(setattr, threading, "excepthook", old)
+        with mock.patch.object(error_hooks, "log_event") as log, \
+                mock.patch.object(error_hooks, "messagebox") as box:
+            error_hooks.install_error_hooks(root)
+            for e in (ValueError("hong"), ValueError("hong"), tk.TclError("invalid command name")):
+                root.report_callback_exception(type(e), e, None)
+            t = threading.Thread(target=lambda: 1 / 0)
+            t.start()
+            t.join()
+        self.assertEqual(log.call_count, 4)
+        self.assertIn("ZeroDivisionError", log.call_args[0][0])
+        box.showerror.assert_called_once()
+
+
+class FirewallButtonTests(unittest.TestCase):
+    def test_button_runs_without_leftover_ui_code(self):
+        app = repair_mixin.RepairMixin()
+        app._net_run_guarded = mock.Mock()
+        app._net_firewall_on()
+        app._net_run_guarded.assert_called_once()
+
+
+class WifiCommandTests(unittest.TestCase):
+    """Ten WiFi do nguoi la dat, khong duoc di qua shell."""
+    EVIL = 'x" & calc & "'
+
+    def _run(self, module, mixin, call, result=(0, ""), makes_file=True, **attrs):
+        app = mixin()
+        app.root = mock.Mock(after=lambda _ms, fn: fn())
+        self.logs, self.box = [], mock.Mock()
+        app.log = lambda _w, msg: self.logs.append(msg)
+        app.log_net = object()
+        app.tq = mock.Mock(submit=lambda _slot, fn: fn())
+        for k, v in attrs.items():
+            setattr(app, k, mock.Mock(get=lambda v=v: v))
+        shell, safe = [], []
+
+        def fake_shell(cmd, timeout=0):
+            shell.append(cmd)
+            return 0, f"    All User Profile     : {self.EVIL}\n    All User Profile     : Quan Ca Phe"
+
+        def fake_safe(args, timeout=0):
+            safe.append(args)
+            if args[2] == "export" and makes_file:
+                (Path(args[5].split("=", 1)[1]) / f"{len(safe)}.xml").write_text("x")
+            return result
+
+        with mock.patch.object(module, "run_cmd", fake_shell), \
+                mock.patch.object(wifi, "run_cmd_safe", fake_safe), \
+                mock.patch.object(module, "is_admin", lambda: True), \
+                mock.patch.object(wifi, "messagebox", self.box):
+            call(app)
+        self.assertTrue(all(c == "netsh wlan show profiles" for c in shell), shell)
+        return safe
+
+    def _check_names(self, cmds):
+        self.assertEqual([c[4] for c in cmds], [f"name={self.EVIL}", "name=Quan Ca Phe"])
+        self.assertTrue(all(c[-1] == "key=clear" for c in cmds))
+
+    def test_export(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._check_names(self._run(wifi, wifi.WifiMixin, lambda a: a._backup_wifi(), _wifi_path_var=d))
+        self.assertIn("✅ WiFi backup: 2 OK | 0 FAIL | 2 XML", self.logs)
+        self.box.showinfo.assert_called_once()
+
+    def test_export_without_file_is_a_failure(self):
+        missing = (0, "Profile is not found on any interface.")
+        with tempfile.TemporaryDirectory() as d:
+            self._run(wifi, wifi.WifiMixin, lambda a: a._backup_wifi(),
+                      result=missing, makes_file=False, _wifi_path_var=d)
+            self.assertIn("❌ WiFi backup: 0 OK | 2 FAIL | 0 XML", self.logs)
+            self.assertIn("thất bại", self.box.showwarning.call_args[0][1])
+            self._run(backup, backup.BackupMixin, lambda a: a._export_wifi_profiles(Path(d), None),
+                      result=missing, makes_file=False)
+            self.assertIn("0 OK / 2 FAIL", self.logs[-1])
+            self.assertTrue(self.logs[-1].startswith("❌"))
+
+    def test_show_password(self):
+        self._check_names(self._run(wifi, wifi.WifiMixin, lambda a: a._wifi_show_password()))
+
+    def test_export_in_full_backup(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._check_names(self._run(
+                backup, backup.BackupMixin, lambda a: a._export_wifi_profiles(Path(d), None)))
+
+    def test_restore_path_with_shell_chars(self):
+        with tempfile.TemporaryDirectory() as d:
+            xml = Path(d) / "a & calc.xml"
+            xml.write_text("<WLANProfile/>", encoding="utf-8")
+            cmds = self._run(wifi, wifi.WifiMixin, lambda a: a._restore_wifi(), _wifi_rst_var=d)
+        self.assertEqual(cmds, [["netsh", "wlan", "add", "profile", f"filename={xml}", "user=all"]])
+        self.assertIn("✅ WiFi: thêm=1 | tồn tại=0 | lỗi=0", self.logs)
+
+    def test_restore_error_is_not_reported_as_existing(self):
+        for out, expected in (
+            ("There is no wireless interface on the system.", "❌ WiFi: thêm=0 | tồn tại=0 | lỗi=1"),
+            ("Profile already exists.", "✅ WiFi: thêm=0 | tồn tại=1 | lỗi=0"),
+        ):
+            with self.subTest(out), tempfile.TemporaryDirectory() as d:
+                (Path(d) / "a.xml").write_text("<WLANProfile/>", encoding="utf-8")
+                self._run(wifi, wifi.WifiMixin, lambda a: a._restore_wifi(), result=(1, out), _wifi_rst_var=d)
+                self.assertIn(expected, self.logs)
 
 
 class PrinterShareTests(unittest.TestCase):

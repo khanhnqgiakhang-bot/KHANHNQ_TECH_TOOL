@@ -125,7 +125,7 @@ python -m PyInstaller --workpath build_temp --distpath dist --noconfirm --clean 
 
 Bấm vào nút đó:
 
-1. **Có bản mới + chạy từ EXE** → hỏi xác nhận → tải zip bản mới (có thanh tiến trình %) → giải nén → tool tự đóng → PowerShell tách rời chờ file `.exe` hết bị khóa, ghi đè file trong thư mục cài đặt → tự mở lại.
+1. **Có bản mới + chạy từ EXE** → hỏi xác nhận → tải zip bản mới (có thanh tiến trình %) → giải nén → tool tự đóng → PowerShell tách rời chờ file `.exe` hết bị khóa, sao lưu bản cũ, ghi đè file trong thư mục cài đặt → tự mở lại. Lỗi giữa chừng thì tự trả lại bản cũ.
    Cấu hình (`%APPDATA%\KhanhTool\config.json`) và dữ liệu người dùng **không bị ảnh hưởng**.
 2. **Có bản mới + chạy từ mã nguồn** → thông báo dùng `git pull`.
 3. **Đang mới nhất** → hỏi có mở trang releases không.
@@ -133,11 +133,11 @@ Bấm vào nút đó:
 
 Chi tiết kỹ thuật (dùng khi debug): log của bộ cài tại `%TEMP%\KhanhToolUpdate\update.log`; gói tải về nằm trong `%TEMP%\KhanhToolUpdate\`.
 
-Chỉ tải từ host thuộc GitHub (`github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`), giải nén có kiểm tra chống ghi đè ngoài thư mục đích, và bắt buộc gói phải chứa `KHANHNQ_TECH_TOOL.exe`.
+Chỉ tải từ host thuộc GitHub (`github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`), giải nén có kiểm tra chống ghi đè ngoài thư mục đích, bắt buộc gói phải chứa `KHANHNQ_TECH_TOOL.exe`, và so khớp mã SHA-256 do GitHub công bố (nếu lấy được).
 
 ## Release tự động
 
-Workflow `.github/workflows/release.yml` sẽ build trên `windows-latest` và tạo GitHub Release kèm file zip khi push tag:
+Workflow `.github/workflows/release.yml` sẽ kiểm tra tag khớp `APP_VERSION`, chạy test, build trên `windows-latest` và tạo GitHub Release kèm file zip khi push tag:
 
 ```bat
 git tag v5.17.3

@@ -34,8 +34,10 @@ def main() -> int:
     root = None
     try:
         from khanh_tool.core.constants import APP_TITLE
+        from khanh_tool.core.error_hooks import install_error_hooks
         from khanh_tool.ui.app import TechTool
         root = tk.Tk()
+        install_error_hooks(root)
         TechTool(root)
         root.mainloop()
         return 0
@@ -45,13 +47,13 @@ def main() -> int:
     except Exception:
         tb = traceback.format_exc()
         print(f"LOI khoi dong:\n{tb}", flush=True)
-        if root:
-            try:
-                from khanh_tool.core.constants import APP_TITLE
-                from tkinter import messagebox
-                messagebox.showerror(APP_TITLE, "Loi khoi dong. Xem CMD.")
-            except Exception:
-                pass
+        try:
+            from khanh_tool.core.constants import APP_TITLE
+            from khanh_tool.core.logger import _LOG_FILE, log_event
+            log_event(f"Loi khoi dong:\n{tb}", "ERROR")
+            messagebox.showerror(APP_TITLE, f"Lỗi khởi động. Chi tiết: {_LOG_FILE}")
+        except Exception:
+            pass
         return 1
 
 

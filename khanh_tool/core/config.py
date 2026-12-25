@@ -31,41 +31,8 @@ def _config_path() -> Path:
 
 # ── Default settings ─────────────────────────────────────────────
 DEFAULTS: dict[str, Any] = {
-    # AI / BSOD Analyzer
-    "gemini_api_key":     "",
-    "gemini_model":       "gemini-1.5-flash",
-    "gemini_timeout":     30,
-
-    # Backup
-    "default_backup_path": "",
-    "backup_verify":       True,        # CRC32 spot-check sau backup
-    "backup_use_vss":      True,        # Volume Shadow Copy
-
-    # Network
-    "default_dns_preset":  "Google (8.8.8.8)",
-    "ping_count":          4,
-    "ping_timeout":        2,           # giay moi hop
-
-    # UI / UX
-    "theme":               "dark",
-    "log_max_lines":       5000,
-    "confirm_dangerous":   True,        # hoi xac nhan truoc khi chay lenh nguy hiem
-
-    # Technician info (dung trong bao cao ban giao)
-    "tech_name":           "",
-    "tech_phone":          "",
-    "report_output_dir":   "",
-
-    # Winget / install
-    "winget_accept_source": True,
-    "install_log_verbose":  False,
-
-    # System
-    "auto_restore_point":  True,        # tao restore point truoc khi toi uu
-    "log_level":           "INFO",      # DEBUG | INFO | WARNING | ERROR
-
     # App lock
-    "app_password_hash":   "",          # SHA-256 hex; empty = no lock
+    "app_password_hash":   "",          # xem core/app_lock.py; rong = khong khoa
 }
 
 
@@ -75,8 +42,8 @@ class Config:
     Quan ly settings toan cuc.
     Dung:
         from khanh_tool.core.config import config
-        config.get("gemini_api_key")
-        config.set("gemini_api_key", "AIza...")
+        config.get("app_password_hash")
+        config.set("app_password_hash", "...")
         config.save()
     """
 

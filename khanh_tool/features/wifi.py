@@ -18,68 +18,32 @@ from khanh_tool.core.system import (
 from khanh_tool.core.command_runner import runner, CmdResult
 from khanh_tool.core.system import is_admin as _check_admin
 
-# Compatibility shims for old code
-def run_cmd(cmd, timeout=180, _silent=False):
-    r = runner.cmd_str(cmd, timeout=timeout)
-    return r.returncode, r.output
-
-def run_cmd_safe(args, timeout=60):
-    r = runner.cmd(args, timeout=timeout)
-    return r.returncode, r.output
-
-def run_cmd_net(cmd, timeout=60):
-    args = cmd.split()
-    r = runner.net(args, timeout=timeout)
-    return r.returncode, r.output
-
-def run_ps(script, timeout=180):
-    r = runner.ps(script, timeout=timeout)
-    return r.returncode, r.output
-
-def run_ps_or_cmd(ps_script, cmd_fallback, timeout=60):
-    r = runner.ps_or_cmd(ps_script, cmd_fallback, timeout=timeout)
-    return r.returncode, r.output
-
-def run_cmd_visible(cmd):
-    runner.cmd_visible(cmd.split() if isinstance(cmd, str) else cmd)
-
-def run_ps_visible(script):
-    runner.ps_visible(script)
-
-def has_winget(refresh=False):
-    """Check winget availability using full path resolution."""
-    if refresh:
-        from khanh_tool.core.command_runner import _WingetLocator
-        _WingetLocator.reset()
-    return runner.has_winget()
-
-def _get_ps():
-    from khanh_tool.core.command_runner import _PsLocator
-    return _PsLocator.get()
-
-def with_restore_point(description="KhanhTool"):
-    import functools
-    def decorator(func):
-        @functools.wraps(func)
-        def wrapper(*args, **kwargs):
-            if is_admin():
-                from khanh_tool.services import system_svc
-                system_svc.create_restore_point(description)
-            return func(*args, **kwargs)
-        return wrapper
-    return decorator
-
-def _create_restore_point(description="KhanhTool"):
-    from khanh_tool.services import system_svc
-    return system_svc.create_restore_point(description)
-
-# Legacy aliases
-_classify_error = classify_error  # compat alias
-_shorten_path   = shorten_path    # compat alias
-safe_copy2      = safe_copy2
+# Ham dung chung cho code cu (mot noi duy nhat: core/compat.py)
+from khanh_tool.core.compat import (
+    run_cmd, run_cmd_safe, run_cmd_net, run_ps, run_ps_or_cmd, run_cmd_visible, run_ps_visible,
+    has_winget, _get_ps, with_restore_point, _create_restore_point, _classify_error, _shorten_path,
+)
 
 from khanh_tool.core.logger import log_event
 
+
+
+def export_wifi_profile(name: str, folder: Path, with_key: bool, timeout: int = 20) -> tuple[bool, str]:
+    """
+    Export 1 profile. Tra ve (co file XML that su duoc tao, output cua netsh).
+
+    netsh tra ma 0 ca khi khong tim thay profile, nen phai kiem tra file.
+    Ten WiFi do nguoi la dat: luon truyen dang list, khong ghep vao chuoi lenh.
+    """
+    def _state():
+        return {(p.name, p.stat().st_mtime_ns) for p in folder.glob("*.xml")}
+
+    before = _state()
+    args = ["netsh", "wlan", "export", "profile", f"name={name}", f"folder={folder}"]
+    if with_key:
+        args.append("key=clear")
+    rc, out = run_cmd_safe(args, timeout=timeout)
+    return rc == 0 and bool(_state() - before), (out or "").strip()
 
 
 class WifiMixin:
@@ -155,27 +119,27 @@ class WifiMixin:
 
             # Bước 2: export từng profile
             ok = fail = 0
-            key_flag = "key=clear" if admin else ""
             for name in profiles:
-                cmd = f'netsh wlan export profile name="{name}" folder="{wifi_dir}" {key_flag}'
-                rc2, out2 = run_cmd(cmd, timeout=20)
-                if rc2 == 0:
+                done, out2 = export_wifi_profile(name, wifi_dir, admin)
+                if done:
                     ok += 1
                     if log_w: self.log(log_w, f"  ✅ {name}")
                 else:
                     fail += 1
-                    if log_w: self.log(log_w, f"  ❌ {name}: rc={rc2}")
-                    if out2.strip() and log_w:
-                        self.log(log_w, f"     {out2.strip()[:120]}")
+                    if log_w: self.log(log_w, f"  ❌ {name}: không tạo được file XML")
+                    if out2 and log_w:
+                        self.log(log_w, f"     {out2[:120]}")
 
             # Bước 3: kiểm tra file thực sự được tạo
             xmls = list(wifi_dir.glob("*.xml"))
-            msg  = (f"✅ Backup WiFi xong!\n"
+            icon = "✅" if not fail else ("⚠" if ok else "❌")
+            msg  = (f"{icon} Backup WiFi {'xong!' if ok else 'thất bại!'}\n"
                     f"Profile: {ok} OK / {fail} FAIL\n"
                     f"File XML: {len(xmls)}\n"
                     f"Thư mục: {wifi_dir}")
-            if log_w: self.log(log_w, f"✅ WiFi backup: {ok} OK | {fail} FAIL | {len(xmls)} XML")
-            self.root.after(0, lambda: messagebox.showinfo("Backup WiFi", msg))
+            if log_w: self.log(log_w, f"{icon} WiFi backup: {ok} OK | {fail} FAIL | {len(xmls)} XML")
+            show = messagebox.showwarning if fail else messagebox.showinfo
+            self.root.after(0, lambda: show("Backup WiFi", msg))
 
         if hasattr(self, "tq"):
             self.tq.submit("general", task)
@@ -232,14 +196,14 @@ class WifiMixin:
 
             ok = fail = skip = 0
             for xml in wifi_xmls:
-                cmd = f'netsh wlan add profile filename="{xml}" user=all'
-                rc, out = run_cmd(cmd, timeout=20)
+                rc, out = run_cmd_safe(
+                    ["netsh", "wlan", "add", "profile", f"filename={xml}", "user=all"], timeout=20)
                 out_clean = (out or "").strip()
 
                 if rc == 0:
                     ok += 1
                     if log_w: self.log(log_w, f"  ✅ {xml.stem}")
-                elif "already exists" in out_clean.lower() or rc == 1:
+                elif "already exists" in out_clean.lower():
                     # Profile đã tồn tại — không phải lỗi thực sự
                     skip += 1
                     if log_w: self.log(log_w, f"  ⏭ {xml.stem} (đã tồn tại — bỏ qua)")
@@ -250,13 +214,15 @@ class WifiMixin:
                         if out_clean:
                             self.log(log_w, f"     {out_clean[:150]}")
 
-            summary = (f"✅ Restore WiFi hoàn tất!\n\n"
+            icon = "✅" if not fail else ("⚠" if ok or skip else "❌")
+            summary = (f"{icon} Restore WiFi {'hoàn tất!' if ok or skip else 'thất bại!'}\n\n"
                        f"✅ Thêm mới : {ok} profile\n"
                        f"⏭ Đã có   : {skip} profile\n"
                        f"❌ Lỗi     : {fail} profile")
             if log_w:
-                self.log(log_w, f"✅ WiFi: thêm={ok} | tồn tại={skip} | lỗi={fail}")
-            self.root.after(0, lambda: messagebox.showinfo("Restore WiFi", summary))
+                self.log(log_w, f"{icon} WiFi: thêm={ok} | tồn tại={skip} | lỗi={fail}")
+            show = messagebox.showwarning if fail else messagebox.showinfo
+            self.root.after(0, lambda: show("Restore WiFi", summary))
 
         if hasattr(self, "tq"):
             self.tq.submit("general", task)
@@ -305,8 +271,8 @@ class WifiMixin:
                         break
 
             for name in profiles:
-                rc, out = run_cmd(
-                    f'netsh wlan show profile name="{name}" key=clear', timeout=10)
+                rc, out = run_cmd_safe(
+                    ["netsh", "wlan", "show", "profile", f"name={name}", "key=clear"], timeout=10)
                 password = ""
                 for line in (out or "").splitlines():
                     for marker in ("Key Content", "Nội dung khoá"):
